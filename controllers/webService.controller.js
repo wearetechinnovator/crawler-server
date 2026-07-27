@@ -19,6 +19,8 @@ const { createFolderTool } = require("../tools/createFolder");
 const webhookModel = require("../models/webhook.model");
 const { generateTools } = require("../tools/generateTools");
 const { tempCache } = require("../db/tempCache");
+const eventEmitter = require('../events/event');
+const conversationModel = require("../models/conversation.model");
 
 
 
@@ -133,8 +135,9 @@ class WebServiceController {
 
     //#region ===Query Code===
     static async query(req, res) {
-        const { query, history, propertyId } = req.body;
+        const { query, history, propertyId, chatId } = req.body;
         const data = req.data; // from auth middleware
+        const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
 
         if (!query) {
             throw new ApiError(400, "Query is required.");
@@ -213,24 +216,16 @@ class WebServiceController {
 
         const finalMessage = response.messages[response.messages.length - 1];
 
-
         const botReply = finalMessage.content;
         const hookData = tempCache.get(propertyId);
 
-        await chatModel.updateOne(
-            { property_id: propertyId },
-            {
-                $push: {
-                    messages: {
-                        $each: [
-                            { role: 'user', content: query },
-                            { role: 'bot', content: botReply }
-                        ]
-                    }
-                }
-            },
-            { upsert: true }
-        );
+        eventEmitter.emit("save-conversation", {
+            propertyId,
+            query,
+            botReply,
+            ip_address: ip,
+            chat_id: chatId
+        })
 
         tempCache.delete(propertyId); // Clear cache;
 
@@ -358,6 +353,48 @@ class WebServiceController {
             msg: "Query executed successfully",
             data: botReply
         });
+    }
+
+    // #region ===Conversation==
+    static async getConversation(req, res) {
+        const { propertyId } = req.params;
+        const {
+            page = 1,
+            limit = 10,
+        } = req.query;
+        const data = req.data; // from auth middleware
+
+
+        if (!propertyId) {
+            throw new ApiError(400, "Property id is required");
+        }
+
+
+        const totalData = await conversationModel.countDocuments({
+            property_id: propertyId
+        });
+
+        const totalPages = Math.ceil(totalData / Number(limit)) || 1;
+
+        const currentPage = Math.min(Number(page), totalPages);
+        const skip = (currentPage - 1) * Number(limit);
+
+
+        
+        const conversationData = await conversationModel.find({
+            property_id: propertyId
+        })
+            .skip(skip)
+            .limit(Number(limit))
+            .populate("property_id");
+
+        res.status(200).json({
+            data: conversationData,
+            total: totalData,
+            page: currentPage,
+            limit: Number(limit),
+            totalPages
+        })
     }
 }
 

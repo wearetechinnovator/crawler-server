@@ -15,5 +15,9 @@ router
     .route("/query-bot")
     .post(WebServiceController.queryBot);
 
+router
+    .route("/get-conversation/:propertyId")
+    .get(WebServiceController.getConversation);
+
 
 module.exports = router;

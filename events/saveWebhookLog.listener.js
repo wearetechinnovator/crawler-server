@@ -1,5 +1,5 @@
 const { default: mongoose } = require('mongoose');
-const eventEmitter = require('../events/event');
+const eventEmitter = require('./event');
 const webhookLogModel = require("../models/webhookLog.model");
 
 
