@@ -11,5 +11,9 @@ router
     .route("/get-settings/:propertyId")
     .get(authMiddleware, WidgetController.getSetting);
 
+router
+    .route("/get-settings-widget/:apiKey") //For Widget
+    .get(WidgetController.getSettingForWidget);
+
 
 module.exports = router;

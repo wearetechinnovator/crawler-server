@@ -3,7 +3,8 @@ const ApiError = require("../utils/ApiError");
 const fs = require("node:fs")
 const path = require('node:path');
 const crypto = require("crypto");
-const { fileTypeFromBuffer } = require("file-type")
+const { fileTypeFromBuffer } = require("file-type");
+const propertyModel = require("../models/property.model");
 
 
 class WidgetController {
@@ -115,6 +116,36 @@ class WidgetController {
         }
 
         const getSetting = await widgetSettingModel.findOne({ user_id: data.id, property_id: propertyId });
+
+        if (!getSetting) {
+            throw new ApiError(404, "Data not found");
+        }
+
+        return res.status(200).json({ data: getSetting });
+    }
+
+    static async getSettingForWidget(req, res) {
+        const { apiKey } = req.params;
+
+        if (!apiKey) {
+            throw new ApiError(401, "Invalid API key");
+        }
+
+        const property = await propertyModel.findOne({
+            public_key: apiKey,
+            is_del: false,
+        });
+
+        if (!property) {
+            throw new ApiError(400, "Invalid property requested!");
+        }
+
+
+        const propertyId = property._id;
+        const getSetting = await widgetSettingModel.findOne({
+            user_id: property.user_id,
+            property_id: propertyId
+        });
 
         if (!getSetting) {
             throw new ApiError(404, "Data not found");

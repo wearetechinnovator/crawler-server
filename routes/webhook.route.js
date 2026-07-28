@@ -34,7 +34,7 @@ router
 
 router
     .route("/call-hook")
-    .post(authMiddleware, WebhhookController.callWebhook);
+    .post(WebhhookController.callWebhook);
 
 
 

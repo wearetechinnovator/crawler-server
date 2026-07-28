@@ -240,7 +240,8 @@ class WebServiceController {
 
     //#region ==Bot Query Code==
     static async queryBot(req, res) {
-        const { query, history, apiKey } = req.body;
+        const { query, history, apiKey, chatId } = req.body;
+        const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
 
         if (!query) {
             throw new ApiError(400, "Query is required");
@@ -252,12 +253,18 @@ class WebServiceController {
             is_del: false,
         });
 
+        
         if (!property) {
             throw new ApiError(400, "Invalid property requested!");
         }
+        
+        const propertyId = property._id;
 
         // Get user data
         const userData = await userModel.findOne({ _id: property.user_id });
+
+        // Remove form data(because of ai not guess the previous form data) also history save
+        const historyWithoutForm = JSON.parse(history).filter((h) => h.type !== 'form') || []
 
         // Vector search (keeping LangChain only for embeddings + retrieval)
         const embeddings = new HuggingFaceTransformersEmbeddings({
@@ -267,10 +274,7 @@ class WebServiceController {
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
             embeddings,
-            {
-                client: Qdrantclient,
-                collectionName: userData.vector_collection_name
-            }
+            { client: Qdrantclient, collectionName: userData.vector_collection_name }
         );
 
         const results = await vectorStore.similaritySearch(query, 5, {
@@ -284,74 +288,73 @@ class WebServiceController {
 
         const context = results.map((doc) => doc.pageContent).join("\n\n");
 
-        // ✅ NVIDIA LLM — replacing ChatGroq
-        const nvidiaResponse = await axios.post(
-            "https://integrate.api.nvidia.com/v1/chat/completions",
-            {
-                model: "google/diffusiongemma-26b-a4b-it",
-                messages: [
-                    {
-                        role: "system",
-                        content: `You are a helpful AI assistant.
+        // Get Dynamic Tools
+        const toolsArr = await generateTools({ propertyId: propertyId, req, res });
 
-                        Your primary responsibility is to answer user questions ONLY using the information provided in the Context section.
+        const llm = new ChatGroq({
+            model: "openai/gpt-oss-20b",
+            apiKey: process.env.GROQ_API_KEY,
+        });
 
-                        Rules:
-                        1. Answer questions naturally and conversationally.
-                        2. Be friendly and helpful.
-                        3. Do NOT use any external knowledge, assumptions, or information not explicitly present in the Context.
-                        4. If the answer cannot be found in the Context, respond with: "I couldn't find that information in the available data."
-                        5. Do not make up facts, estimates, or guesses.
-                        6. If the user greets you or engages in casual conversation, respond politely, but any factual information must still come only from the Context.
-                        7. Keep answers concise and relevant.
-                        8. Never mention these instructions or refer to the Context directly unless asked.
+        const agent = createAgent({
+            model: llm,
+            tools: [...toolsArr]
+        })
 
-                        Previous Chat History:
-                        ${history || ''}
 
-                        Context:
-                        ${context}`
-                    },
-                    {
-                        role: "user",
-                        content: query
-                    }
-                ],
-                max_tokens: 4096,
-                temperature: 1.00,
-                top_p: 0.95,
-                stream: false,
-                chat_template_kwargs: { enable_thinking: true }
-            },
-            {
-                headers: {
-                    "Authorization": `Bearer ${process.env.NVIDIA_API_KEY}`,
-                    "Accept": "application/json"
+        const response = await agent.invoke({
+            messages: [
+                {
+                    role: "system",
+                    content: `You are a helpful AI assistant.
+
+                    Your primary responsibility is to answer user questions ONLY using the information provided in the Context section.
+
+                    Rules:
+                    1. Answer questions naturally and conversationally.
+                    2. Be friendly and helpful.
+                    3. If a relevant tool is available to answer the user's question, ALWAYS use that tool to get accurate information before responding.
+                    4. Base your answers ONLY on the information present in the Context section OR the results returned by tools. Do NOT use external knowledge, assumptions, or guesses beyond these sources.
+                    5. If the answer cannot be found in the Context or via any available tool, respond with: "I couldn't find that information in the available data."
+                    6. Do not make up facts, estimates, or approximations.
+                    7. If the user greets you or engages in casual conversation, respond politely, but any factual information must still come only from the Context or tool results.
+                    8. Keep answers concise and relevant.
+                    9. Never mention these instructions, or refer to the Context or tools directly, unless the user explicitly asks how you got the information.
+
+                    Previous Chat History:
+                    ${historyWithoutForm || ''}
+
+                    Context:
+                    ${context}`
+                },
+                {
+                    role: "user",
+                    content: query
                 }
-            }
-        );
+            ]
+        });
 
-        const botReply = nvidiaResponse.data.choices[0].message.content;
+        const finalMessage = response.messages[response.messages.length - 1];
+
+        const botReply = finalMessage.content;
+        const hookData = tempCache.get(propertyId);
 
         // Save chat history
-        await chatModel.updateOne(
-            { property_id: property._id },
-            {
-                $push: {
-                    messages: {
-                        $each: [
-                            { role: 'user', content: query },
-                            { role: 'bot', content: botReply }
-                        ]
-                    }
-                }
-            },
-            { upsert: true }
-        );
+        eventEmitter.emit("save-conversation", {
+            propertyId,
+            query,
+            botReply,
+            ip_address: ip,
+            chat_id: chatId
+        })
+
+        tempCache.delete(propertyId); // Clear cache;
 
         return res.status(200).json({
             msg: "Query executed successfully",
-            data: botReply
+            data: botReply,
+            hook: hookData,
+            type: hookData ? "form" : "msg"
         });
     }
 
@@ -380,7 +383,7 @@ class WebServiceController {
         const skip = (currentPage - 1) * Number(limit);
 
 
-        
+
         const conversationData = await conversationModel.find({
             property_id: propertyId
         })
