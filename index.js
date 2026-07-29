@@ -1,7 +1,8 @@
-//|=========== [Radhe Radhe] ============|
-//|:::::::: JAY JAGANNATH 0!!0 ::::::::::|
-//|======================================|
+//|============ [🙌🏻 Radhe Radhe 🙏🏻] ============|
+//|::::::::::::: JAY JAGANNATH 0!!0 :::::::::::::|
+//|==============================================|
 require("dotenv").config();
+const redis = require("./db/redis")
 const { createServer } = require("http");
 const connection = require("./db/connection");
 const app = require("./app");
@@ -16,9 +17,10 @@ initializeSocket(httpServer);
 
 connection().then(con => {
     if (con) {
-        httpServer.listen(PORT, () => {
+        httpServer.listen(PORT, async () => {
             console.log("[*] Database Run");
             console.log("[*] Server Running on " + PORT);
+            await redis.connect();
         })
     } else {
         console.log("[*] Database Connection Failed");

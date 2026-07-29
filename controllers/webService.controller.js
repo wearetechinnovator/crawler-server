@@ -21,6 +21,7 @@ const { generateTools } = require("../tools/generateTools");
 const { tempCache } = require("../db/tempCache");
 const eventEmitter = require('../events/event');
 const conversationModel = require("../models/conversation.model");
+const { addJob } = require("../queues/crawl.queue")
 
 
 
@@ -62,75 +63,32 @@ class WebServiceController {
             throw new ApiError(401, 'Property is unverified');
         }
 
-        // Crawl the website
-        const crawler = new Crawler({
-            startUrl: url,
-            maxPages: maxPages || 100,
-            concurrency: 5,
-            chunkSize: 1500,
-            chunkOverlap: 300,
-            req,
-            res,
-            propertyId
-        });
+        // Check alredy crawling mean onprocess or not;
+        if (property.is_crawled === "crawling") {
+            throw new ApiError(
+                409,
+                "Property verification is in progress. Please try again after completion."
+            );
+        }
 
-        const { chunks, count } = await crawler.start();
+        // Add Crawl data in queue;
+        await addJob({
+            url: url,
+            maxPages: maxPages,
+            propertyId: propertyId,
+            vectorCollectionName: userData.vector_collection_name
+        })
 
-
-        /*Convert chunks to documents*/
-        const docs = chunks.map((chunk) => ({
-            pageContent: chunk.content,
-            metadata: {
-                ...chunk.meta,
-                propertyId: propertyId.toString()
-            }
-        }));
-
-        const embeddings = new HuggingFaceTransformersEmbeddings({
-            model: "Xenova/all-MiniLM-L6-v2",
-            dtype: "q8"
-        });
-
-        // Delete Previous Record;
-        await Qdrantclient.delete(
-            userData.vector_collection_name,
-            {
-                filter: {
-                    must: [
-                        {
-                            key: "metadata.propertyId",
-                            match: {
-                                value: propertyId
-                            }
-                        }
-                    ]
-                }
-            }
-        );
-
-        /*Store into Qdrant*/
-        const vectorStore = await QdrantVectorStore.fromDocuments(
-            docs,
-            embeddings,
-            {
-                client: Qdrantclient,
-                collectionName: userData.vector_collection_name
-            }
-        );
-
-
-        // Change website crawl status;
         await propertyModel.updateOne({ website_url: url }, {
             $set: {
-                is_crawled: 'crawled',
-                total_endpoints: count
+                is_crawled: 'crawling'
             }
         });
 
         return res.status(200).json({
-            message: "Crawling completed and data stored in Qdrant",
-            data: { chunksCount: chunks.length }
+            message: "Crawling has started and is currently in progress.",
         });
+
     }
 
     //#region ===Query Code===
@@ -253,11 +211,11 @@ class WebServiceController {
             is_del: false,
         });
 
-        
+
         if (!property) {
             throw new ApiError(400, "Invalid property requested!");
         }
-        
+
         const propertyId = property._id;
 
         // Get user data

@@ -6,8 +6,6 @@ const { getIO } = require("../socket/socket");
 
 class Crawler {
     constructor(options = {}) {
-        this.req = options.req;
-        this.res = options.res;
         this.propertyId = options.propertyId;
 
         this.startUrl = options.startUrl;
@@ -37,8 +35,7 @@ class Crawler {
             headless: true
         });
 
-        this.context =
-            await this.browser.newContext();
+        this.context = await this.browser.newContext();
     }
 
     async close() {
@@ -142,15 +139,7 @@ class Crawler {
     sendProgress(propertyId, url) {
         try {
             const io = getIO();
-
-            io.to(
-                `crawl:${propertyId}`
-            ).emit(
-                "page_crawling",
-                {
-                    url
-                }
-            );
+            io.to(`crawl:${propertyId}`).emit("page_crawling", { url });
         } catch (err) {
             console.error(
                 "Socket Error:",
