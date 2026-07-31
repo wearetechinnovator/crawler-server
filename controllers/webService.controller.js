@@ -75,6 +75,7 @@ class WebServiceController {
         await addJob({
             url: url,
             maxPages: maxPages,
+            userId: data.id,
             propertyId: propertyId,
             vectorCollectionName: userData.vector_collection_name
         })
@@ -178,6 +179,7 @@ class WebServiceController {
         const hookData = tempCache.get(propertyId);
 
         eventEmitter.emit("save-conversation", {
+            userId: data.id,
             propertyId,
             query,
             botReply,

@@ -2,7 +2,7 @@ const eventEmitter = require('./event');
 const conversationModel = require("../models/conversation.model");
 
 
-eventEmitter.on("save-conversation", async ({ propertyId, query, botReply, ip_address, chat_id }) => {
+eventEmitter.on("save-conversation", async ({userId, propertyId, query, botReply, ip_address, chat_id }) => {
     try {
         await conversationModel.updateOne(
             { chat_id: chat_id },
@@ -15,6 +15,7 @@ eventEmitter.on("save-conversation", async ({ propertyId, query, botReply, ip_ad
                         ]
                     }
                 },
+                user_id: userId,
                 property_id: propertyId,
                 chat_id: chat_id,
                 ip_address: ip_address

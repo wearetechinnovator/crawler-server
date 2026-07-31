@@ -8,12 +8,18 @@ const { initializeSocket } = require("../socket/socket");
 const httpServer = createServer();
 
 
+// Events Listners;
+require('../events/crawlLog.listner');
+
+
 initializeSocket(httpServer);
+
 
 
 httpServer.listen(8081, () => {
     console.log(`Socket.IO server running on port ${8001}`);
 });
+
 
 
 connection().then(con => {

@@ -109,7 +109,9 @@ class PropertyController {
         const id = req.params.id;
 
         // First check property exists and belongs to the user
-        const property = await propertyModel.findOne({ _id: id, user_id: data.id, is_del: false });
+        const property = await propertyModel.findOne({
+             _id: id, user_id: data.id, is_del: false 
+        });
         if (!property) {
             throw new ApiError(404, "Property not found");
         }

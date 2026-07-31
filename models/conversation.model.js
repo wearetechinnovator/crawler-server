@@ -2,6 +2,11 @@ const mongoose = require("mongoose");
 
 
 const conversationSchema = new mongoose.Schema({
+    user_id: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'user',
+        required: true
+    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',

@@ -218,9 +218,13 @@ class WebHookController {
 
         let activeHooks = hooks.length;
 
-        let successPercentage = (successDelivery / totalDelivery) * 100;
-        let failPercentage = (failDelivery / totalDelivery) * 100;
+        const successPercentage = totalDelivery
+            ? Math.round((successDelivery / totalDelivery) * 100)
+            : 0;
 
+        const failPercentage = totalDelivery
+            ? Math.round((failDelivery / totalDelivery) * 100)
+            : 0;
 
 
         return res.status(200).json({
@@ -228,8 +232,8 @@ class WebHookController {
             successDelivery,
             failDelivery,
             activeHooks,
-            successPercentage: Math.ceil(successPercentage),
-            failPercentage: Math.ceil(failPercentage)
+            successPercentage,
+            failPercentage
         });
 
     }
@@ -527,7 +531,6 @@ class WebHookController {
         }
     }
 
-    
 }
 
 
