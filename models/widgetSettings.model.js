@@ -31,7 +31,10 @@ const widgetSettingSchema = new mongoose.Schema({
     launcher_icon_color: String,
     launcher_border_radius: Number,
 
-    initial_message: String,
+    initial_message: {
+        type: String,
+        default: "Hello, i'm CrawlBot Ai"
+    },
     suggested_questions: Array,
 
     message_font_size: Number,

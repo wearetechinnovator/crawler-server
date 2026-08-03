@@ -1,7 +1,6 @@
 const axios = require("axios");
 const userModel = require("../models/user.model");
 const propertyModel = require("../models/property.model");
-const chatModel = require("../models/chats.model");
 const Crawler = require("../service/Crawler.service");
 const ApiError = require("../utils/ApiError");
 const path = require("path");

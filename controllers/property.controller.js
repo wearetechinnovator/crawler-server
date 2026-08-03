@@ -6,6 +6,7 @@ const path = require('path');
 const axios = require('axios');
 const Constant = require("../utils/Constant");
 const { propertyVerification } = require("../service/propertyVerification");
+const crawlLogModel = require("../models/crawlLog.model");
 
 
 class PropertyController {
@@ -110,7 +111,7 @@ class PropertyController {
 
         // First check property exists and belongs to the user
         const property = await propertyModel.findOne({
-             _id: id, user_id: data.id, is_del: false 
+            _id: id, user_id: data.id, is_del: false
         });
         if (!property) {
             throw new ApiError(404, "Property not found");
@@ -215,6 +216,34 @@ class PropertyController {
             key: public_key
         });
 
+    }
+
+    static async getLastCrawl(req, res) {
+        const data = req.data; // from auth middleware
+
+        // Get properties belonging to user
+        const property = await propertyModel.find({ user_id: data.id, is_del: false });
+        const propertyId = property.map(p => p._id);
+
+        // Get last crawl per property
+        const crawlLog = await crawlLogModel.aggregate([
+            {
+                $match: {
+                    property_id: { $in: propertyId }
+                }
+            },
+            {
+                $sort: { createdAt: -1 }
+            },
+            {
+                $group: {
+                    _id: "$property_id",
+                    lastCrawl: { $first: "$$ROOT" }
+                }
+            }
+        ]);
+
+        return res.status(200).json({ data: crawlLog });
     }
 }
 

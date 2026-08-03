@@ -21,6 +21,10 @@ router
     .get(authMiddleware, PropertyController.downloadVerificationFile);
 
 router
+    .route("/get-last-crawl-by-property")
+    .get(authMiddleware, PropertyController.getLastCrawl);
+
+router
     .route("/check-property-verification")
     .post(authMiddleware, PropertyController.checkVerification);
 

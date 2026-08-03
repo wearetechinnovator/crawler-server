@@ -102,14 +102,17 @@ class WebHookController {
         const { propertyId } = req.body;
         const data = req.data; // from auth middleware;
 
-        if (!propertyId) {
-            throw new ApiError(401, "Invalid Property id")
+
+        const filterData = { 
+            user_id: data.id,
+            is_del: false
+        }
+        
+        if (propertyId) {
+            filterData.property_id = propertyId;
         }
 
-        const webhooks = await webhookModel.find({
-            property_id: propertyId,
-            is_del: false
-        }).sort({ _id: -1 })
+        const webhooks = await webhookModel.find(filterData).sort({ _id: -1 })
 
         return res.status(200).json({ data: webhooks });
     }
@@ -155,6 +158,7 @@ class WebHookController {
 
     static async getAllLog(req, res) {
         const { propertyId } = req.query;
+
         const page = req.query?.page || 1;
         const limit = req.query?.limit || 10;
         const skip = (Number(page) - 1) * Number(limit);
@@ -162,14 +166,13 @@ class WebHookController {
         const data = req.data; // from auth middleware;
 
 
-        if (!propertyId) {
-            throw new ApiError(401, "Property id is required.")
+        const filterData = { user_id: data.id }
+
+        if (propertyId) {
+            filterData.property_id = propertyId;
         }
 
-        const logs = await webhookLogModel.find({
-            user_id: data.id,
-            property_id: propertyId,
-        })
+        const logs = await webhookLogModel.find(filterData)
             .populate('webhook_id')
             .skip(skip)
             .limit(limit)
