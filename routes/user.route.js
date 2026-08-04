@@ -25,6 +25,10 @@ router
     .patch(authMiddleware, UserController.changePassword);
 
 router
+    .route("/switch-property")
+    .patch(authMiddleware, UserController.switchProperty);
+
+router
     .route("/get-user{/:id}")
     .get(authMiddleware, UserController.getUser);
 

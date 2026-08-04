@@ -90,6 +90,93 @@ class ReportController {
         })
 
     }
+
+    static async popularQuries(req, res) {
+        const data = req.data; // from auth middleware;
+
+        const properties = await propertyModel.find({
+            is_del: false,
+            is_verified: true,
+            user_id: new mongoose.Types.ObjectId(data.id)
+        });
+
+        const propertiesIds = properties.map(p => p._id);
+
+        const popularQuiry = await conversationModel.aggregate([
+            {
+                $match: {
+                    property_id: {
+                        $in: propertiesIds
+                    },
+                    "messages.role": "user",
+                    "messages.content": {
+                        $nin: ["", null]
+                    }
+                }
+            },
+            {
+                $unwind: "$messages"
+            },
+            {
+                $match: {
+                    "messages.role": "user"
+                }
+            },
+            {
+                $group: {
+                    _id: {
+                        $toLower: {
+                            $trim: {
+                                input: "$messages.content"
+                            }
+                        }
+                    },
+                    count: {
+                        $sum: 1
+                    }
+                }
+            },
+            {
+                $sort: {
+                    count: -1
+                }
+            },
+            {
+                $limit: 10
+            }
+        ])
+
+        res.status(200).json({ data: popularQuiry })
+    }
+
+    static async conversationTrande(req, res) {
+        const { date } = req.query;
+        const data = req.data //from auth middleware;
+
+        const properties = await propertyModel.find({
+            is_del: false,
+            is_verified: true,
+            user_id: new mongoose.Types.ObjectId(data.id)
+        });
+
+        const propertiesIds = properties.map(p => p._id);
+
+        const getConversations = await conversationModel.find({
+            user_id: data.id,
+            property_id: {
+                $in: propertiesIds
+            }
+        });
+
+        const trandeData = getConversations.reduce((acc, i) => {
+            acc[i.property_id] = i.messages.length;
+            return acc;
+        }, {})
+
+
+        return res.status(200).json({ data: trandeData })
+
+    }
 }
 
 module.exports = ReportController;

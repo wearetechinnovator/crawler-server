@@ -51,7 +51,7 @@ class UserController {
         );
 
 
-        const user = await userModel.create({ 
+        const user = await userModel.create({
             name, phone, password: hashedPassword,
             vector_collection_name: collectionName
         });
@@ -80,7 +80,7 @@ class UserController {
             // Delete previous image if exists
             if (userData.profile_img) {
                 const oldFile = path.join(filePath, userData.profile_img);
-                
+
                 if (fs.existsSync(oldFile)) {
                     fs.unlinkSync(oldFile);
                 }
@@ -256,6 +256,25 @@ class UserController {
                 message: "Invalid or expired token"
             });
         }
+    }
+
+    static async switchProperty(req, res) {
+        const { propertyId } = req.body;
+        const data = req.data;
+
+        if (!propertyId) {
+            throw new ApiError(400, "property id required");
+        }
+
+        await userModel.updateOne({ _id: data.id }, {
+            $set: {
+                selected_property: propertyId
+            }
+        })
+
+
+        return res.status(200).json({ msg: 'Switch successfully' })
+
     }
 }
 
