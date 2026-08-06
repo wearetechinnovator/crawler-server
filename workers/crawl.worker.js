@@ -37,7 +37,7 @@ const worker = new Worker("crawler", async (job) => {
             pageContent: chunk.content,
             metadata: {
                 ...chunk.meta,
-                propertyId: data.propertyId.toString()
+                propertyId: data.propertyId.toString(),
             }
         }));
 

@@ -157,7 +157,7 @@ class WebHookController {
     }
 
     static async getAllLog(req, res) {
-        const { propertyId } = req.query;
+        const { propertyId, date } = req.query;
 
         const page = req.query?.page || 1;
         const limit = req.query?.limit || 10;
@@ -165,11 +165,17 @@ class WebHookController {
 
         const data = req.data; // from auth middleware;
 
-
         const filterData = { user_id: data.id }
 
         if (propertyId) {
             filterData.property_id = propertyId;
+        }
+
+        if(date){
+            filterData.createdAt = {
+                $gte: new Date(date),
+                $lt: new Date(new Date(date).getTime() + 24 * 60 * 60 * 1000)
+            }
         }
 
         const logs = await webhookLogModel.find(filterData)

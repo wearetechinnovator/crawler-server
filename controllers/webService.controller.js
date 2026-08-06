@@ -27,7 +27,8 @@ const { addJob } = require("../queues/crawl.queue")
 class WebServiceController {
     //#region ===Crawl Code===
     static async crawl(req, res) {
-        const { propertyId, maxPages } = req.body;
+        // type: website | pdf | txt | manual
+        const { propertyId, maxPages, type = "website" } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!propertyId) {
@@ -36,7 +37,7 @@ class WebServiceController {
 
 
         // Property Verification Service Call; 
-        // ==== [UNCOMMENT IN PRODUCTION] ====
+        // ***** [UNCOMMENT IN PRODUCTION] *****🏁
         // const isVerify = await propertyVerification({ propertyId: propertyId });
 
         // if (isVerify.verify === false) {
@@ -70,14 +71,40 @@ class WebServiceController {
             );
         }
 
+        let jobData;
+        if (type === "website") {
+            jobData = {
+                url: url,
+                maxPages: maxPages,
+                userId: data.id,
+                propertyId: propertyId,
+                vectorCollectionName: userData.vector_collection_name
+            }
+        } else if (type === "pdf") {
+            jobData = {
+                filename: filename,
+                userId: data.id,
+                propertyId: propertyId,
+                vectorCollectionName: userData.vector_collection_name
+            }
+        } else if (type === "txt") {
+            jobData = {
+                filename: filename,
+                userId: data.id,
+                propertyId: propertyId,
+                vectorCollectionName: userData.vector_collection_name
+            }
+        } else if (type === "manual") {
+            jobData = {
+                content: manualContent,
+                userId: data.id,
+                propertyId: propertyId,
+                vectorCollectionName: userData.vector_collection_name
+            }
+        }
+
         // Add Crawl data in queue;
-        await addJob({
-            url: url,
-            maxPages: maxPages,
-            userId: data.id,
-            propertyId: propertyId,
-            vectorCollectionName: userData.vector_collection_name
-        })
+        await addJob(jobData);
 
         await propertyModel.updateOne({ website_url: url }, {
             $set: {
