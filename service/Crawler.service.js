@@ -127,7 +127,6 @@ class Crawler {
                     host: this.host,
                     chunkIndex: chunks.length,
                     crawledAt: new Date().toISOString(),
-                    type: "website"
                 }
             });
 

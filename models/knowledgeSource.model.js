@@ -24,3 +24,7 @@ const knowledgeSourceSchema = new mongoose.Schema({
         default: 'pending'
     },
 }, { timestamps: true })
+
+
+const knowledgeSourceModel = new mongoose.model("knowledge_source", knowledgeSourceSchema);
+module.exports = knowledgeSourceModel;

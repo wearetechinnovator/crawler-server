@@ -42,13 +42,22 @@ class UserController {
         })
 
         // Index propertyId for filter data;
-        await Qdrantclient.createPayloadIndex(
-            collectionName,
-            {
+        await Promise.all([
+            Qdrantclient.createPayloadIndex(collectionName, {
                 field_name: "metadata.propertyId",
                 field_schema: "keyword"
-            }
-        );
+            }),
+
+            Qdrantclient.createPayloadIndex(collectionName, {
+                field_name: "metadata.type",
+                field_schema: "keyword"
+            }),
+
+            Qdrantclient.createPayloadIndex(collectionName, {
+                field_name: "metadata.knowledgeId",
+                field_schema: "keyword"
+            })
+        ]);
 
 
         const user = await userModel.create({

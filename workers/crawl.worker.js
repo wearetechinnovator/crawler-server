@@ -8,36 +8,71 @@ const Crawler = require("../service/Crawler.service");
 const propertyModel = require("../models/property.model");
 const { getIO } = require("../socket/socket");
 const eventEmitter = require('../events/event');
+const { extractPdf } = require("../utils/extractPdf");
+const { readFile, deleteFile } = require('../utils/fileio');
+const { RecursiveCharacterTextSplitter } = require("@langchain/textsplitters");
 
 
 
 
 const worker = new Worker("crawler", async (job) => {
+    const splitter = new RecursiveCharacterTextSplitter({
+        chunkSize: 1000,
+        chunkOverlap: 200,
+    });
     const data = job.data;
     const io = getIO();
     let success = false;
     let totalCount = null;
+    let finalChunks = [];
 
     try {
-        // Crawl the website
-        const crawler = new Crawler({
-            startUrl: data.url,
-            maxPages: data.maxPages || 100,
-            concurrency: 5,
-            chunkSize: 1500,
-            chunkOverlap: 300,
-            propertyId: data.propertyId
-        });
 
-        const { chunks, count } = await crawler.start();
-        totalCount = count;
+        if (data.type === "website") {
+            // Crawl the website
+            const crawler = new Crawler({
+                startUrl: data.url,
+                maxPages: data.maxPages || 100,
+                concurrency: 5,
+                chunkSize: 1500,
+                chunkOverlap: 300,
+                propertyId: data.propertyId
+            });
+
+            const { chunks, count } = await crawler.start();
+
+            finalChunks = chunks;
+            totalCount = count;
+        }
+        else if (data.type === "pdf") {
+            const pdfText = await extractPdf(data.filePath);
+
+            const chunks = await splitter.createDocuments([pdfText]);
+
+            finalChunks = chunks.map(chunk => ({
+                content: chunk.pageContent,
+                meta: {}
+            }));
+        }
+        else if (data.type === "txt" || data.type === "manual") {
+            const textData = await readFile(data.filePath);
+
+            const chunks = await splitter.createDocuments([textData]);
+
+            finalChunks = chunks.map(chunk => ({
+                content: chunk.pageContent,
+                meta: {}
+            }));
+        }
 
         /*Convert chunks to documents*/
-        const docs = chunks.map((chunk) => ({
+        const docs = finalChunks.map((chunk) => ({
             pageContent: chunk.content,
             metadata: {
                 ...chunk.meta,
                 propertyId: data.propertyId.toString(),
+                type: data.type,
+                knowledgeId: data.knowledgeId
             }
         }));
 
@@ -47,21 +82,25 @@ const worker = new Worker("crawler", async (job) => {
         });
 
         // Delete Previous Record;
-        await Qdrantclient.delete(
-            data.vectorCollectionName,
-            {
-                filter: {
-                    must: [
-                        {
-                            key: "metadata.propertyId",
-                            match: {
-                                value: data.propertyId
+        if (data.type === "website") {
+            await Qdrantclient.delete(
+                data.vectorCollectionName,
+                {
+                    filter: {
+                        must: [
+                            {
+                                key: "metadata.propertyId",
+                                match: {
+                                    value: data.propertyId,
+                                    type: 'website'
+                                }
                             }
-                        }
-                    ]
+                        ]
+                    }
                 }
-            }
-        );
+            );
+        }
+
 
         /*Store into Qdrant*/
         await QdrantVectorStore.fromDocuments(
@@ -85,13 +124,20 @@ const worker = new Worker("crawler", async (job) => {
                 userId: data.userId,
                 propertyId: data.propertyId,
                 url: data.url,
-                count: totalCount
+                count: totalCount,
+                type: data.type,
+                knowledgeId: data.knowledgeId
             }
         })
 
         io.to(`property:${data.propertyId}`).emit("crawl_complete", {
             status: success, id: data.propertyId
         });
+
+        if (data.type === "pdf" || data.type === "txt" || data.type === "manual") {
+            await deleteFile(data.filePath)
+        }
+
     }
 
 }, { connection: redis })

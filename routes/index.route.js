@@ -5,6 +5,7 @@ const propertyRoutes = require("./property.route");
 const webhookRoutes = require("./webhook.route");
 const widgetRoutes = require("./widget.route");
 const reportRoutes = require("./report.route");
+const knowledgeSourceRoutes = require("./knowledgeSource.route");
 
 
 
@@ -14,6 +15,7 @@ router.use("/web", crawlRoutes);
 router.use("/web-hook", webhookRoutes);
 router.use("/widget", widgetRoutes);
 router.use("/report", reportRoutes);
+router.use("/knowledge-source", knowledgeSourceRoutes);
 
 
 module.exports = router;

@@ -1,6 +1,9 @@
 const axios = require("axios");
 const userModel = require("../models/user.model");
+const webhookModel = require("../models/webhook.model");
 const propertyModel = require("../models/property.model");
+const conversationModel = require("../models/conversation.model");
+const knowledgeSourceModel = require("../models/knowledgeSource.model");
 const Crawler = require("../service/Crawler.service");
 const ApiError = require("../utils/ApiError");
 const path = require("path");
@@ -15,12 +18,12 @@ const { createAgent } = require("langchain");
 const { tool } = require("@langchain/core/tools");
 const { z } = require('zod');
 const { createFolderTool } = require("../tools/createFolder");
-const webhookModel = require("../models/webhook.model");
 const { generateTools } = require("../tools/generateTools");
 const { tempCache } = require("../db/tempCache");
 const eventEmitter = require('../events/event');
-const conversationModel = require("../models/conversation.model");
-const { addJob } = require("../queues/crawl.queue")
+const { addJob } = require("../queues/crawl.queue");
+const { saveFile } = require("../utils/saveFile");
+
 
 
 
@@ -28,7 +31,12 @@ class WebServiceController {
     //#region ===Crawl Code===
     static async crawl(req, res) {
         // type: website | pdf | txt | manual
-        const { propertyId, maxPages, type = "website" } = req.body;
+        let {
+            propertyId, maxPages,
+            type = "website",
+            base64FileData, fileName,
+            manualContent
+        } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!propertyId) {
@@ -72,44 +80,56 @@ class WebServiceController {
         }
 
         let jobData;
+
         if (type === "website") {
             jobData = {
                 url: url,
                 maxPages: maxPages,
                 userId: data.id,
                 propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name
+                vectorCollectionName: userData.vector_collection_name,
+                type
             }
-        } else if (type === "pdf") {
+        } else if (type === "pdf" || type === "txt" || type === "manual") {
+            let allowFormat = (type === "pdf") ? "pdf" : "txt";
+
+            if (type === "manual") {
+                const base64 = Buffer.from(manualContent, "utf8").toString("base64");
+                base64FileData = `data:text/plain;base64,${base64}`;
+            }
+
+            const file = await saveFile(base64FileData, type, allowFormat);
+            if (!file.success) {
+                throw new ApiError(422, file.err);
+            }
+
             jobData = {
-                filename: filename,
+                filePath: file.file,
                 userId: data.id,
                 propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name
-            }
-        } else if (type === "txt") {
-            jobData = {
-                filename: filename,
-                userId: data.id,
-                propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name
-            }
-        } else if (type === "manual") {
-            jobData = {
-                content: manualContent,
-                userId: data.id,
-                propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name
+                vectorCollectionName: userData.vector_collection_name,
+                type,
             }
         }
-
-        // Add Crawl data in queue;
-        await addJob(jobData);
 
         await propertyModel.updateOne({ website_url: url }, {
             $set: {
                 is_crawled: 'crawling'
             }
+        });
+
+        const insertKnowledgeSource = await knowledgeSourceModel.create({
+            user_id: data.id,
+            property_id: propertyId,
+            type: type,
+            name: type === "website" ? url : fileName,
+            is_crawled: "crawling"
+        })
+
+        // Add Crawl data in queue;
+        await addJob({
+            ...jobData,
+            knowledgeId: insertKnowledgeSource._id 
         });
 
         return res.status(200).json({
@@ -385,6 +405,8 @@ class WebServiceController {
             totalPages
         })
     }
+
+
 }
 
 

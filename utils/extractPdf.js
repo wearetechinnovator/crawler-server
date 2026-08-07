@@ -1,17 +1,22 @@
 const fs = require("fs/promises");
-const path = require("path");
-const pdf = require("pdf-parse");
+const { PDFParse } = require("pdf-parse");
 
-const extractPdf = async (filename) => {
-    const filePath = path.join(__dirname, "..", "temp", filename);
+const extractPdf = async (filePath) => {
+    try {
+        const buffer = await fs.readFile(filePath);
 
-    const buffer = await fs.readFile(filePath);
+        const parser = new PDFParse({ data: buffer });
+        const result = await parser.getText();
 
-    const { text } = await pdf(buffer);
+        await parser.destroy();
 
-    return text;
+        return result.text;
+    } catch (error) {
+        console.error("PDF extraction error:", error);
+        throw error;
+    }
 };
 
 module.exports = {
-    extractPdf,
+    extractPdf
 };
