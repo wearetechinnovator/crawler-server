@@ -11,7 +11,7 @@ const crawlLogModel = require("../models/crawlLog.model");
 
 class PropertyController {
     static async addProperty(req, res) {
-        const { name, website_url } = req.body;
+        const { name, website_url, business_type } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!website_url || !name) {
@@ -41,6 +41,7 @@ class PropertyController {
             user_id: data.id,
             name,
             website_url: url.origin,
+            business_type,
             secure_key,
             public_key
         });
@@ -171,16 +172,17 @@ class PropertyController {
     }
 
     static async updateProperty(req, res) {
-        const { name, id } = req.body;
+        const { name, business_type, id } = req.body;
         const data = req.data; // from auth middleware;
 
-        if (!name || !id) {
-            throw new ApiError(400, "Property name and id is required.");
+        if (!name || !id || !business_type) {
+            throw new ApiError(400, "Fill the all requires.");
         }
 
         const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id }, {
             $set: {
-                name: name
+                name: name,
+                business_type
             }
         })
 

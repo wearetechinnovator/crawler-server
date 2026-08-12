@@ -30,12 +30,12 @@ const { saveFile } = require("../utils/saveFile");
 class WebServiceController {
     //#region ===Crawl Code===
     static async crawl(req, res) {
-        // type: website | pdf | txt | manual
         let {
             propertyId, maxPages,
-            type = "website",
+            type = "website", // type: website | pdf | txt | manual
             base64FileData, fileName,
-            manualContent
+            manualContent,
+            reCrawl
         } = req.body;
         const data = req.data; // from auth middleware;
 
@@ -118,18 +118,27 @@ class WebServiceController {
             }
         });
 
-        const insertKnowledgeSource = await knowledgeSourceModel.create({
-            user_id: data.id,
-            property_id: propertyId,
-            type: type,
-            name: type === "website" ? url : fileName,
-            is_crawled: "crawling"
-        })
+        let insertKnowledgeSource = null;
+        if (!reCrawl) {
+            insertKnowledgeSource = await knowledgeSourceModel.create({
+                user_id: data.id,
+                property_id: propertyId,
+                type: type,
+                name: type === "website" ? url : fileName,
+                is_crawled: "crawling"
+            })
+        } else {
+            insertKnowledgeSource = await knowledgeSourceModel.findOne({
+                user_id: data.id,
+                property_id: propertyId,
+                type: type,
+            })
+        }
 
         // Add Crawl data in queue;
         await addJob({
             ...jobData,
-            knowledgeId: insertKnowledgeSource._id 
+            knowledgeId: insertKnowledgeSource?._id
         });
 
         return res.status(200).json({

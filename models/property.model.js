@@ -10,6 +10,7 @@ const propertySchema = new mongoose.Schema({
     },
     name: String,
     website_url: String,
+    business_type: String,
     total_endpoints: {
         type: Number,
         default: 0

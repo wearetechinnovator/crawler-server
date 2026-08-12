@@ -2,6 +2,7 @@ const knowledgeSourceModel = require("../models/knowledgeSource.model");
 const ApiError = require("../utils/ApiError");
 const Qdrantclient = require("../db/qdrant");
 const userModel = require("../models/user.model");
+const { default: mongoose } = require("mongoose");
 
 
 class KnowledgeSourceController {
@@ -10,23 +11,38 @@ class KnowledgeSourceController {
         const data = req.data; // from auth middleware
 
         const page = req.query?.page || 1;
-        const limit = req.query?.limit || 10;
+        const limit = Number(req.query?.limit) || 10;
         const skip = (Number(page) - 1) * Number(limit);
 
         if (!propertyId) {
             throw new ApiError(400, "Property id is required.");
         }
 
-        const sourceData = await knowledgeSourceModel.find({ property_id: propertyId, user_id: data.id })
-            .skip(skip)
-            .limit(limit)
-            .sort({ _id: -1 })
+        const sourceData1 = await knowledgeSourceModel.aggregate([
+            {
+                $match: {
+                    property_id: new mongoose.Types.ObjectId(propertyId),
+                    user_id: new mongoose.Types.ObjectId(data.id)
+                }
+            },
+            {
+                $sort: {
+                    _id: -1
+                }
+            },
+            {
+                $skip: skip
+            },
+            {
+                $limit: limit
+            }
+        ])
 
-
-        return res.status(200).json({ data: sourceData });
+ 
+        return res.status(200).json({ data: sourceData1 });
     }
 
-
+    
     static async deleteSource(req, res) {
         const { sourceId, propertyId, type } = req.body;
         const data = req.data; // from auth middleware
@@ -70,7 +86,6 @@ class KnowledgeSourceController {
         return res.status(200).json({ msg: "Knowledge Source delete successfully" });
 
     }
-
 
 }
 

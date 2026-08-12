@@ -9,11 +9,13 @@ const webhookLogModel = require("../models/webhookLog.model")
 class ReportController {
     static async dashboardTotalCards(req, res) {
         const data = req.data; // from auth middleware;
+        const { propertyId } = req.query;
 
 
         // Get all logs
         const hookLogs = await webhookLogModel.find({
-            user_id: new mongoose.Types.ObjectId(data.id)
+            user_id: new mongoose.Types.ObjectId(data.id),
+            property_id: new mongoose.Types.ObjectId(propertyId)
         })
 
 
@@ -42,7 +44,8 @@ class ReportController {
             await conversationModel.aggregate([
                 {
                     $match: {
-                        user_id: new mongoose.Types.ObjectId(data.id)
+                        user_id: new mongoose.Types.ObjectId(data.id),
+                        property_id: new mongoose.Types.ObjectId(propertyId)
                     }
                 },
                 {
@@ -56,10 +59,17 @@ class ReportController {
 
         // Get Total Crawl;
         const crawlLog = await crawlLogModel.find({
-            user_id: new mongoose.Types.ObjectId(data.id)
+            user_id: new mongoose.Types.ObjectId(data.id),
+            property_id: new mongoose.Types.ObjectId(propertyId)
         })
-        const lastCrawl = await crawlLogModel.findOne({ user_id: data.id }).sort({ createdAt: -1 });
+
+        const lastCrawl = await crawlLogModel.findOne({
+            user_id: data.id,
+            property_id: new mongoose.Types.ObjectId(propertyId)
+        }).sort({ createdAt: -1 });
+
         let lastCrawlAgo = null;
+
         if (lastCrawl) {
             const diff = Date.now() - new Date(lastCrawl.createdAt).getTime();
 
