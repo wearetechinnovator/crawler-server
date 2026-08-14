@@ -5,6 +5,7 @@ const knowledgeSourceModel = require("../models/knowledgeSource.model");
 
 
 eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
+
     try {
         const logData = {
             user_id: data.userId,
@@ -29,11 +30,13 @@ eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
 
         await crawlLogModel.create(logData);
 
-        await knowledgeSourceModel.updateOne({ _id: data.knowledgeSourceModel }, {
+        const x = await knowledgeSourceModel.updateOne({ _id: data.knowledgeId }, {
             $set: { is_crawled: "crawled" }
         })
 
-    } catch (er) {
+        console.log("update--->", x);
+
+    } catch (err) {
         console.log("[*]Chat Save Error: ", err)
     }
 })

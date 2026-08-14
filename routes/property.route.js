@@ -17,16 +17,8 @@ router
     .get(authMiddleware, PropertyController.getAllProperties);
 
 router
-    .route("/get-property-verification/:id")
-    .get(authMiddleware, PropertyController.downloadVerificationFile);
-
-router
     .route("/get-last-crawl-by-property")
     .get(authMiddleware, PropertyController.getLastCrawl);
-
-router
-    .route("/check-property-verification")
-    .post(authMiddleware, PropertyController.checkVerification);
 
 router
     .route("/delete-property/:id")

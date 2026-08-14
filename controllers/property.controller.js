@@ -5,30 +5,28 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const Constant = require("../utils/Constant");
-const { propertyVerification } = require("../service/propertyVerification");
+const { propertyVerification } = require("../service/websiteVerification");
 const crawlLogModel = require("../models/crawlLog.model");
 
 
 class PropertyController {
     static async addProperty(req, res) {
-        const { name, website_url, business_type } = req.body;
+        const { name, business_type } = req.body;
         const data = req.data; // from auth middleware;
 
-        if (!website_url || !name) {
-            throw new ApiError(400, "Website URL and name are required");
+        if (!business_type || !name) {
+            throw new ApiError(400, "Business type and name are required");
         }
-
-        const url = new URL(website_url);
 
         // Check if the user has already added this property
         const existingProperty = await propertyModel.findOne({
             user_id: data.id,
-            website_url: url.origin,
+            name: name,
             is_del: false
         });
 
         if (existingProperty) {
-            throw new ApiError(400, "Property already added");
+            throw new ApiError(409, "Property already added");
         }
 
         // Generate a secure key for the property
@@ -40,7 +38,6 @@ class PropertyController {
         const property = await propertyModel.create({
             user_id: data.id,
             name,
-            website_url: url.origin,
             business_type,
             secure_key,
             public_key
@@ -104,71 +101,6 @@ class PropertyController {
         return res.status(200).json({
             msg: "Property deleted successfully"
         });
-    }
-
-    static async downloadVerificationFile(req, res) {
-        const data = req.data; // from auth middleware;
-        const id = req.params.id;
-
-        // First check property exists and belongs to the user
-        const property = await propertyModel.findOne({
-            _id: id, user_id: data.id, is_del: false
-        });
-        if (!property) {
-            throw new ApiError(404, "Property not found");
-        }
-
-        // Generate a json file with this verification key
-        const fileContent = JSON.stringify({ secure_key: property.secure_key });
-        const fileName = `verification_${property._id}.json`;
-
-        const filePath = path.join(__dirname, "..", "temp", fileName);
-        fs.writeFileSync(filePath, fileContent);
-
-        // Send the file as response for download;
-        res.status(200).download(filePath, fileName, (err) => {
-            if (err) {
-                console.error("File download error:", err);
-                throw new ApiError(500, "File download failed");
-            }
-
-            // Delete the verification file;
-            fs.unlink(filePath, (err) => {
-                if (err) {
-                    console.error("File deletion error:", err);
-                }
-            });
-        })
-
-    }
-
-    static async checkVerification(req, res) {
-        const { propery_id } = req.body;
-
-        if (!propery_id) {
-            throw new ApiError(500, "Property id is required.");
-        }
-
-        const property = await propertyModel.findOne({ _id: propery_id, is_del: false });
-        if (!property) {
-            throw new ApiError(500, "Property not found");
-        }
-
-        // Property Verification Service Call;
-        const isVerify = await propertyVerification({ propertyId: propery_id });
-
-        if (isVerify.verify === false) {
-            throw new ApiError(401, isVerify.msg);
-        }
-
-        // Change verify status
-        await propertyModel.updateOne({ _id: propery_id }, {
-            $set: {
-                is_verified: true
-            }
-        })
-
-        return res.status(200).json({ msg: "Verification successfully complete." })
     }
 
     static async updateProperty(req, res) {

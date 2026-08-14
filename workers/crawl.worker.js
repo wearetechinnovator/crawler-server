@@ -20,6 +20,7 @@ const worker = new Worker("crawler", async (job) => {
         chunkSize: 1000,
         chunkOverlap: 200,
     });
+
     const data = job.data;
     const io = getIO();
     let success = false;
@@ -27,7 +28,6 @@ const worker = new Worker("crawler", async (job) => {
     let finalChunks = [];
 
     try {
-
         if (data.type === "website") {
             // Crawl the website
             const crawler = new Crawler({

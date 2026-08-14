@@ -13,7 +13,7 @@ const { HuggingFaceTransformersEmbeddings } = require("@langchain/community/embe
 const Qdrantclient = require("../db/qdrant");
 const { ChatGroq } = require("@langchain/groq");
 const { QdrantClient } = require("@qdrant/js-client-rest");
-const { propertyVerification } = require("../service/propertyVerification");
+const { propertyVerification } = require("../service/websiteVerification");
 const { createAgent } = require("langchain");
 const { tool } = require("@langchain/core/tools");
 const { z } = require('zod');
@@ -35,7 +35,8 @@ class WebServiceController {
             type = "website", // type: website | pdf | txt | manual
             base64FileData, fileName,
             manualContent,
-            reCrawl
+            reCrawl,
+            sourceId // if type is website crawl using sourceId
         } = req.body;
         const data = req.data; // from auth middleware;
 
@@ -58,24 +59,28 @@ class WebServiceController {
 
         // Get Property URL;
         const property = await propertyModel.findOne({ _id: propertyId })
-        const url = property.website_url;
+        const knowledgeSource = await knowledgeSourceModel.findOne({
+            user_id: data.id,
+            _id: sourceId
+        })
+        const url = knowledgeSource.name;
 
         // First check website is verified
-        if (!property.is_verified) {
-            await propertyModel.updateOne({ _id: propertyId }, {
+        if (!knowledgeSource.is_verified) {
+            await knowledgeSourceModel.updateOne({ _id: sourceId }, {
                 $set: {
                     is_verified: false
                 }
             })
 
-            throw new ApiError(401, 'Property is unverified');
+            throw new ApiError(401, 'Website is unverified');
         }
 
         // Check alredy crawling mean onprocess or not;
-        if (property.is_crawled === "crawling") {
+        if (knowledgeSource.is_crawled === "crawling") {
             throw new ApiError(
                 409,
-                "Property verification is in progress. Please try again after completion."
+                "Website crawling is in progress. Please try again after completion."
             );
         }
 
@@ -90,7 +95,8 @@ class WebServiceController {
                 vectorCollectionName: userData.vector_collection_name,
                 type
             }
-        } else if (type === "pdf" || type === "txt" || type === "manual") {
+        }
+        else if (type === "pdf" || type === "txt" || type === "manual") {
             let allowFormat = (type === "pdf") ? "pdf" : "txt";
 
             if (type === "manual") {
@@ -112,33 +118,29 @@ class WebServiceController {
             }
         }
 
-        await propertyModel.updateOne({ website_url: url }, {
-            $set: {
-                is_crawled: 'crawling'
-            }
-        });
 
         let insertKnowledgeSource = null;
-        if (!reCrawl) {
+
+        if (type !== "website") {
             insertKnowledgeSource = await knowledgeSourceModel.create({
                 user_id: data.id,
                 property_id: propertyId,
                 type: type,
-                name: type === "website" ? url : fileName,
+                name: fileName,
                 is_crawled: "crawling"
             })
         } else {
-            insertKnowledgeSource = await knowledgeSourceModel.findOne({
-                user_id: data.id,
-                property_id: propertyId,
-                type: type,
-            })
+            await knowledgeSourceModel.updateOne({ _id: sourceId }, {
+                $set: {
+                    is_crawled: 'crawling'
+                }
+            });
         }
 
         // Add Crawl data in queue;
         await addJob({
             ...jobData,
-            knowledgeId: insertKnowledgeSource?._id
+            knowledgeId: type === 'website' ? sourceId : insertKnowledgeSource?._id
         });
 
         return res.status(200).json({

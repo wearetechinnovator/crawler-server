@@ -18,13 +18,23 @@ const knowledgeSourceSchema = new mongoose.Schema({
     },
     name: String,
     last_crawl: Date,
+    total_endpoints: {
+        type: Number,
+        default: 0
+    },
+    secure_key: String,
     is_crawled: {
         enum: ['pending', 'crawling', 'crawled', 'failed'],
         type: String,
         default: 'pending'
     },
+    is_verified: {
+        type: Boolean,
+        default: false
+    }
 }, { timestamps: true })
 
 
 const knowledgeSourceModel = new mongoose.model("knowledge_source", knowledgeSourceSchema);
+
 module.exports = knowledgeSourceModel;

@@ -1,16 +1,17 @@
 const axios = require('axios');
 const Constant = require("../utils/Constant");
 const propertyModel = require("../models/property.model");
+const knowledgeSourceModel = require('../models/knowledgeSource.model');
 
 
-const propertyVerification = async ({ propertyId }) => {
+const websiteVerification = async ({ sourceId }) => {
     try {
         // Get Property;
-        const property = await propertyModel.findOne({ _id: propertyId, is_del: false });
+        const knowledgeSource = await knowledgeSourceModel.findOne({ _id: sourceId });
 
-        const ORIGIN = property.website_url;
+        const ORIGIN = knowledgeSource.name;
         const FILE_NAME = Constant.VERIFICATION_FILE;
-
+        
         // Check secure key exist or not
         const response = await axios.get(`${ORIGIN}/${FILE_NAME}`);
         const secureData = response?.data.secure_key;
@@ -18,14 +19,14 @@ const propertyVerification = async ({ propertyId }) => {
         if (!secureData) {
             return {
                 verify: false,
-                msg: "Invalid property!"
+                msg: "Invalid website!"
             }
         }
 
-        if (property.secure_key !== secureData) {
+        if (knowledgeSource.secure_key !== secureData) {
             return {
                 verify: false,
-                msg: "Invalid Secure key or invalid property!"
+                msg: "Invalid Secure key or invalid website!"
             }
         }
 
@@ -34,11 +35,11 @@ const propertyVerification = async ({ propertyId }) => {
     } catch (err) {
         return {
             verify: false,
-            msg: "Invalid Secure key or invalid property!"
+            msg: "Invalid Secure key or invalid website!"
         }
     }
 }
 
 module.exports = {
-    propertyVerification
+    websiteVerification
 }

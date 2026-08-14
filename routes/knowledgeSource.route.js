@@ -3,6 +3,12 @@ const KnowledgeSourceController = require("../controllers/knowledgeSource.contro
 const authMiddleware = require("../middlewares/auth.middleware");
 
 
+
+
+router
+    .route("/add")
+    .post(authMiddleware, KnowledgeSourceController.addKnowledge);
+
 router
     .route("/get-all")
     .get(authMiddleware, KnowledgeSourceController.getSource);
@@ -10,6 +16,14 @@ router
 router
     .route("/delete")
     .delete(authMiddleware, KnowledgeSourceController.deleteSource);
+
+router
+    .route("/website-verification/:id")
+    .get(authMiddleware, KnowledgeSourceController.downloadVerificationFile);
+
+router
+    .route("/check-website-verification")
+    .post(authMiddleware, KnowledgeSourceController.checkVerification);
 
 
 module.exports = router;

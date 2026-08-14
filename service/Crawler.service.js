@@ -238,10 +238,7 @@ class Crawler {
                 }
             }
         } catch (err) {
-            console.error(
-                `Failed: ${url}`,
-                err.message
-            );
+            console.error(`Failed: ${url}`, err.message);
         } finally {
             await page.close();
         }
@@ -252,9 +249,7 @@ class Crawler {
 
         try {
             this.queue.add(() =>
-                this.crawlPage(
-                    this.startUrl
-                )
+                this.crawlPage( this.startUrl)
             );
 
             await this.queue.onIdle();
@@ -268,7 +263,7 @@ class Crawler {
                 count: this.visited.size
             };
         } finally {
-            this.siteInfoSend = false; //For send site info data via Socket;
+            this.siteInfoSend = false; // For send site info data via Socket;
             await this.close();
         }
     }
