@@ -63,21 +63,9 @@ class WebServiceController {
             user_id: data.id,
             _id: sourceId
         })
-        const url = knowledgeSource.name;
-
-        // First check website is verified
-        if (!knowledgeSource.is_verified) {
-            await knowledgeSourceModel.updateOne({ _id: sourceId }, {
-                $set: {
-                    is_verified: false
-                }
-            })
-
-            throw new ApiError(401, 'Website is unverified');
-        }
 
         // Check alredy crawling mean onprocess or not;
-        if (knowledgeSource.is_crawled === "crawling") {
+        if (knowledgeSource && knowledgeSource.is_crawled === "crawling") {
             throw new ApiError(
                 409,
                 "Website crawling is in progress. Please try again after completion."
@@ -87,6 +75,19 @@ class WebServiceController {
         let jobData;
 
         if (type === "website") {
+            // First check website is verified
+            if (!knowledgeSource.is_verified) {
+                await knowledgeSourceModel.updateOne({ _id: sourceId }, {
+                    $set: {
+                        is_verified: false
+                    }
+                })
+
+                throw new ApiError(401, 'Website is unverified');
+            }
+
+            const url = knowledgeSource.name;
+
             jobData = {
                 url: url,
                 maxPages: maxPages,
@@ -96,15 +97,20 @@ class WebServiceController {
                 type
             }
         }
-        else if (type === "pdf" || type === "txt" || type === "manual") {
-            let allowFormat = (type === "pdf") ? "pdf" : "txt";
+
+        else if (["pdf", "txt", "manual", "excel"].includes(type)) {
+            const allowFormat = {
+                excel: ["xlsx", "csv", "xls"],
+                pdf: ['pdf'],
+                txt: ['txt']
+            };
 
             if (type === "manual") {
                 const base64 = Buffer.from(manualContent, "utf8").toString("base64");
                 base64FileData = `data:text/plain;base64,${base64}`;
             }
 
-            const file = await saveFile(base64FileData, type, allowFormat);
+            const file = await saveFile(base64FileData, type, allowFormat[type], fileName);
             if (!file.success) {
                 throw new ApiError(422, file.err);
             }
@@ -145,6 +151,7 @@ class WebServiceController {
 
         return res.status(200).json({
             message: "Crawling has started and is currently in progress.",
+            data: insertKnowledgeSource // new created knowledge source data;
         });
 
     }

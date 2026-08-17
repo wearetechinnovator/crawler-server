@@ -36,6 +36,10 @@ router
     .route("/call-hook")
     .post(WebhhookController.callWebhook);
 
+router
+    .route("/generate-description")
+    .post(WebhhookController.generateDescription);
+
 
 
 module.exports = router;

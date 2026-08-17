@@ -14,7 +14,7 @@ const knowledgeSourceSchema = new mongoose.Schema({
     },
     type: {
         type: String,
-        enum: ['website', 'pdf', 'txt', 'manual']
+        enum: ['website', 'pdf', 'txt', 'manual', 'excel', 'csv']
     },
     name: String,
     last_crawl: Date,

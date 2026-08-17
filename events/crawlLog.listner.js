@@ -13,8 +13,7 @@ eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
             website_url: data.url,
             type: data.type
         }
-        const propertyData = {}
-
+        const propertyData = {};
 
         if (crawlStatus) {
             propertyData.is_crawled = "crawled";
@@ -33,8 +32,6 @@ eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
         const x = await knowledgeSourceModel.updateOne({ _id: data.knowledgeId }, {
             $set: { is_crawled: "crawled" }
         })
-
-        console.log("update--->", x);
 
     } catch (err) {
         console.log("[*]Chat Save Error: ", err)

@@ -4,6 +4,8 @@ const ApiError = require("../utils/ApiError");
 const axios = require("axios");
 const eventEmitter = require('../events/event');
 const { fileTypeFromBuffer } = require("file-type")
+const { ChatGroq } = require("@langchain/groq");
+
 
 
 class WebHookController {
@@ -171,7 +173,7 @@ class WebHookController {
             filterData.property_id = propertyId;
         }
 
-        if(date){
+        if (date) {
             filterData.createdAt = {
                 $gte: new Date(date),
                 $lt: new Date(new Date(date).getTime() + 24 * 60 * 60 * 1000)
@@ -538,6 +540,49 @@ class WebHookController {
             }
             return res.status(500).json({ err: "Something went wrong" })
         }
+    }
+
+    static async generateDescription(req, res) {
+        const { userDescription } = req.body;
+
+        if (!userDescription) {
+            throw new ApiError(400, "Webhook description is required.");
+        }
+        
+        const llm = new ChatGroq({
+            model: "openai/gpt-oss-20b",
+            apiKey: process.env.GROQ_API_KEY,
+        });
+
+        const response = await llm.invoke([
+            {
+                role: "system",
+                content: `
+                You are an expert technical copywriter who creates concise, professional descriptions for webhooks.
+
+                Your task is to rewrite the user's short summary into a clear webhook description that explains:
+                - What the webhook is used for
+                - What event or action triggers it
+                - What kind of data or notification it delivers, when mentioned
+
+                Guidelines:
+                - Keep the description concise: 1–2 sentences.
+                - Use clear, professional, developer-friendly language.
+                - Preserve the user's intended meaning and important details.
+                - Improve grammar, clarity, and readability.
+                - Do not invent functionality, events, payload fields, or behavior that the user did not mention.
+                - Avoid unnecessary technical jargon.
+                - Do not use headings, bullet points, quotes, markdown, or prefixes such as "Description:".
+                - Return only the final description text.
+                `
+            },
+            {
+                role: "user",
+                content: userDescription
+            }
+        ]);
+
+        res.status(200).json({ data: response.content });
     }
 
 }

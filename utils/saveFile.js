@@ -6,50 +6,82 @@ const crypto = require("crypto");
 
 
 // allowFormat: pdf | txt;
-const saveFile = async (base64Data, type, allowFormat) => {
+const saveFile = async (base64Data, type, allowFormat, filename) => {
     try {
         const matches = base64Data.match(/^data:(.+);base64,(.+)$/);
 
         if (!matches) {
             return {
                 success: false,
-                err: 'unsupported or invalid file'
-            }
+                err: "Unsupported or invalid file."
+            };
         }
 
         const buffer = Buffer.from(matches[2], "base64");
 
-        // Detect actual file type from binary
-        const detected = await fileTypeFromBuffer(buffer);
+        // Text / manual doesn't need binary detection
+        if (type !== "txt" && type !== "manual") {
 
-        if (type !== 'txt' && type !== 'manual') {
-            if (!detected) {
-                return {
-                    success: false,
-                    err: 'unsupported or invalid file type'
+            const detected = await fileTypeFromBuffer(buffer);
+
+            if (type === "excel") {
+                const extension = path.extname(filename).toLowerCase().replace(".", "");
+
+                if (!allowFormat.includes(extension)) {
+                    return {
+                        success: false,
+                        err: "Unsupported or invalid file type."
+                    };
+                }
+
+                // CSV doesn't have a binary signature
+                if (extension !== "csv" && !detected) {
+                    return {
+                        success: false,
+                        err: "Unsupported or invalid file type."
+                    };
+                }
+
+                // For binary Excel files, verify actual detected extension
+                if (extension !== "csv" && detected.ext !== extension) {
+                    return {
+                        success: false,
+                        err: "File extension does not match file content."
+                    };
                 }
             }
 
-            if (allowFormat !== detected.ext) {
-                return {
-                    success: false,
-                    err: 'unsupported or invalid file type'
+            if (type === "pdf") {
+                if (!detected) {
+                    return {
+                        success: false,
+                        err: "Unsupported or invalid file type."
+                    };
+                }
+
+                if (!allowFormat.includes(detected.ext)) {
+                    return {
+                        success: false,
+                        err: "Unsupported or invalid file type."
+                    };
                 }
             }
         }
 
-        const filePath = path.join(__dirname, "..", "temp", `${crypto.randomUUID()}.${allowFormat}`)
+        const filePath = path.join(__dirname, "..", "temp", `${crypto.randomUUID()}-${filename}`);
+
         await fs.writeFile(filePath, buffer);
 
         return {
             success: true,
             file: filePath
-        }
+        };
+
     } catch (err) {
         return {
             success: false,
             err: err.message
-        }
+        };
     }
 };
 

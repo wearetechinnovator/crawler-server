@@ -9,6 +9,7 @@ const propertyModel = require("../models/property.model");
 const { getIO } = require("../socket/socket");
 const eventEmitter = require('../events/event');
 const { extractPdf } = require("../utils/extractPdf");
+const { extractExcel, rowsToBatchedDocuments } = require("../utils/extractExcel");
 const { readFile, deleteFile } = require('../utils/fileio');
 const { RecursiveCharacterTextSplitter } = require("@langchain/textsplitters");
 
@@ -54,6 +55,16 @@ const worker = new Worker("crawler", async (job) => {
                 meta: {}
             }));
         }
+        else if (data.type === "excel" || data.type === "csv") {
+            const allData = await extractExcel(data.filePath);
+
+            const documents = rowsToBatchedDocuments(allData);
+
+            finalChunks = documents.map(doc => ({
+                content: doc.pageContent,
+                meta: doc.metadata
+            }));
+        }
         else if (data.type === "txt" || data.type === "manual") {
             const textData = await readFile(data.filePath);
 
@@ -89,9 +100,9 @@ const worker = new Worker("crawler", async (job) => {
                     filter: {
                         must: [
                             {
-                                key: "metadata.propertyId",
+                                key: "metadata.knowledgeId",
                                 match: {
-                                    value: data.propertyId,
+                                    value: data.knowledgeId,
                                     type: 'website'
                                 }
                             }
@@ -131,10 +142,11 @@ const worker = new Worker("crawler", async (job) => {
         })
 
         io.to(`property:${data.propertyId}`).emit("crawl_complete", {
-            status: success, id: data.propertyId
+            status: success, id: data.knowledgeId
         });
 
-        if (data.type === "pdf" || data.type === "txt" || data.type === "manual") {
+
+        if (["pdf", "txt", "manual", "excel"].includes(type)) {
             await deleteFile(data.filePath)
         }
 
