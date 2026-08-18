@@ -7,11 +7,14 @@ const axios = require('axios');
 const Constant = require("../utils/Constant");
 const { propertyVerification } = require("../service/websiteVerification");
 const crawlLogModel = require("../models/crawlLog.model");
+const { default: mongoose } = require("mongoose");
+const propertySettingModel = require("../models/propertySetting.model")
+
 
 
 class PropertyController {
     static async addProperty(req, res) {
-        const { name, business_type } = req.body;
+        const { name, business_type, custom_type } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!business_type || !name) {
@@ -40,7 +43,8 @@ class PropertyController {
             name,
             business_type,
             secure_key,
-            public_key
+            public_key,
+            custom_type
         });
 
         if (!property) {
@@ -73,7 +77,55 @@ class PropertyController {
     static async getAllProperties(req, res) {
         const data = req.data; // from auth middleware;
 
-        const properties = await propertyModel.find({ user_id: data.id, is_del: false }, { secure_key: 0 });
+        const properties = await propertyModel.aggregate([
+            {
+                $match: {
+                    user_id: new mongoose.Types.ObjectId(data.id),
+                    is_del: false
+                }
+            },
+            {
+                $lookup: {
+                    from: "crawl_logs",
+                    let: {
+                        propertyId: "$_id"
+                    },
+                    pipeline: [
+                        {
+                            $match: {
+                                $expr: {
+                                    $eq: ["$property_id", "$$propertyId"]
+                                }
+                            }
+                        },
+                        {
+                            $sort: {
+                                createdAt: -1
+                            }
+                        },
+                        {
+                            $group: {
+                                _id: "$property_id",
+                                lastCrawl: { $first: "$$ROOT" }
+                            }
+                        }
+                    ],
+                    as: "last_crawl"
+                }
+            },
+            {
+                $unwind: "$last_crawl"
+            },
+            {
+                $project: {
+                    secure_key: 0,
+                    public_key: 0
+                }
+            }
+
+        ]);
+
+        // const properties = await propertyModel.find({ user_id: data.id, is_del: false }, { secure_key: 0 });
         if (!properties) {
             throw new ApiError(404, "Properties not found");
         }
@@ -179,6 +231,50 @@ class PropertyController {
 
         return res.status(200).json({ data: crawlLog });
     }
+
+    static async updatePropertySetting(req, res) {
+        const {
+            propertyId,
+            behaves_with_human, response_creativity, response_length,
+            language, knowledge_strictness, custom_system_prompt, tone_of_voice
+        } = req.body;
+        const data = req.data; // from auth middleware 
+
+        // if ([behaves_with_human, response_creativity, response_length,
+        //     language, knowledge_strictness, custom_system_prompt, tone_of_voice].some(f => !f || f === "")) {
+        //     throw new ApiError(400, "fill the all fields");
+        // }
+
+        const update = await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
+            $set: {
+                behaves_with_human, response_creativity, response_length,
+                language, knowledge_strictness, custom_system_prompt, tone_of_voice
+            }
+        }, { upsert: true })
+
+        if (update.modifiedCount === 0) {
+            throw new ApiError(500, "Setting not update");
+        }
+
+        return res.status(200).json({ msg: "Property Setting update successfully" })
+    }
+
+    static async getPropertySetting(req, res) {
+        const { propertyId } = req.params;
+        const data = req.data;
+
+        if (!propertyId) {
+            throw new ApiError(400, "Property id is required.")
+        }
+
+        const getData = await propertySettingModel.findOne({
+            user_id: data.id,
+            property_id: propertyId
+        })
+
+        res.status(200).json({ data: getData });
+    }
+
 }
 
 

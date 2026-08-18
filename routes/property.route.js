@@ -32,5 +32,13 @@ router
     .route("/rotate-key")
     .patch(authMiddleware, PropertyController.rotateApiKey);
 
+router
+    .route("/setting/update")
+    .patch(authMiddleware, PropertyController.updatePropertySetting);
+
+router
+    .route("/setting/get/:propertyId")
+    .get(authMiddleware, PropertyController.getPropertySetting);
+
 
 module.exports = router;

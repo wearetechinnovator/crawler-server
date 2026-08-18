@@ -9,6 +9,7 @@ const propertySchema = new mongoose.Schema({
     },
     name: String,
     business_type: String,
+    custom_type: String,
     secure_key: String,
     public_key: {
         type: String,
