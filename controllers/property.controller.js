@@ -9,6 +9,7 @@ const { propertyVerification } = require("../service/websiteVerification");
 const crawlLogModel = require("../models/crawlLog.model");
 const { default: mongoose } = require("mongoose");
 const propertySettingModel = require("../models/propertySetting.model")
+const { ChatGroq } = require("@langchain/groq");
 
 
 
@@ -50,6 +51,13 @@ class PropertyController {
         if (!property) {
             throw new ApiError(500, "Property creation failed");
         }
+
+        // Create Default Property setting;
+        await propertySettingModel.create({
+            user_id: data.id,
+            property_id: property._id,
+            custom_system_prompt: Constant.DEFAULT_PROMPT
+        })
 
         return res.status(201).json({
             msg: "Property added successfully",
@@ -114,12 +122,35 @@ class PropertyController {
                 }
             },
             {
-                $unwind: "$last_crawl"
+                $unwind: {
+                    path: "$last_crawl",
+                    preserveNullAndEmptyArrays: true
+                }
+            },
+            {
+                $set: {
+                    custom_system_prompt: {
+                        $cond: {
+                            if: {
+                                $eq: [
+                                    {
+                                        $trim: {
+                                            input: { $ifNull: ["$custom_system_prompt", ""] }
+                                        }
+                                    },
+                                    ""
+                                ]
+                            },
+                            then: Constant.DEFAULT_PROMPT,
+                            else: "$custom_system_prompt"
+                        }
+                    }
+                }
             },
             {
                 $project: {
                     secure_key: 0,
-                    public_key: 0
+                    public_key: 0,
                 }
             }
 
@@ -233,17 +264,17 @@ class PropertyController {
     }
 
     static async updatePropertySetting(req, res) {
-        const {
+        let {
             propertyId,
             behaves_with_human, response_creativity, response_length,
             language, knowledge_strictness, custom_system_prompt, tone_of_voice
         } = req.body;
         const data = req.data; // from auth middleware 
 
-        // if ([behaves_with_human, response_creativity, response_length,
-        //     language, knowledge_strictness, custom_system_prompt, tone_of_voice].some(f => !f || f === "")) {
-        //     throw new ApiError(400, "fill the all fields");
-        // }
+
+        if (custom_system_prompt.trim() === Constant.DEFAULT_PROMPT.trim()) {
+            custom_system_prompt = ""
+        }
 
         const update = await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
             $set: {
@@ -270,9 +301,65 @@ class PropertyController {
         const getData = await propertySettingModel.findOne({
             user_id: data.id,
             property_id: propertyId
-        })
+        }).lean();
 
-        res.status(200).json({ data: getData });
+        const modifyData = { ...getData };
+
+        if (modifyData.custom_system_prompt === "" || !modifyData.custom_system_prompt) {
+            modifyData.custom_system_prompt = Constant.DEFAULT_PROMPT
+        }
+
+        res.status(200).json({ data: modifyData });
+    }
+
+    static async polishUserPrompt(req, res) {
+        const { propertyId, userPrompt } = req.body;
+
+        if (!propertyId || !userPrompt) {
+            throw new ApiError(400, "Property id and user prompt is required.")
+        }
+
+        const llm = new ChatGroq({
+            model: "openai/gpt-oss-20b",
+            apiKey: process.env.GROQ_API_KEY,
+        });
+
+        const response = await llm.invoke([
+            {
+                role: "system",
+                content: `
+                    You are an expert prompt editor who specializes in improving user-written prompts and instructions.
+
+                    Your task is to polish the user's prompt so it is clear, professional, grammatically correct, and easy for an AI system to understand and follow.
+
+                    Guidelines:
+
+                    * Preserve the user's original intent, requirements, and important details.
+                    * Improve grammar, spelling, clarity, structure, and readability.
+                    * Remove unnecessary repetition and ambiguity.
+                    * Make instructions more precise when the intended meaning is clear.
+                    * Do not add requirements, functionality, constraints, examples, or assumptions that the user did not provide.
+                    * Do not change the desired outcome of the prompt.
+                    * Keep the user's terminology where appropriate.
+                    * Organize the prompt logically when doing so improves clarity.
+                    * Do not explain what you changed.
+                    * Do not add a preamble or conclusion.
+                    * Return only the polished prompt text.
+                    `
+            },
+            {
+                role: "user",
+                content: userPrompt
+            }
+        ]);
+
+        res.status(200).json({ data: response.content });
+
+    }
+
+
+    static async getConstantPrompt(req, res) {
+        res.status(200).json({ data: Constant.DEFAULT_PROMPT });
     }
 
 }

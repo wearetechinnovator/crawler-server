@@ -7,6 +7,7 @@ const { createServer } = require("http");
 const connection = require("./db/connection");
 const app = require("./app");
 const { initializeSocket } = require("./socket/socket");
+const {activeGroqKey} = require("./jobs/activeGroqKey.job")
 
 
 const PORT = process.env.PORT || 8080;
@@ -17,6 +18,8 @@ initializeSocket(httpServer);
 
 connection().then(con => {
     if (con) {
+        activeGroqKey();
+        
         httpServer.listen(PORT, async () => {
             console.log("[*] Database Run");
             console.log("[*] Server Running on " + PORT);

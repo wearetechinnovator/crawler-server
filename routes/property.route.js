@@ -40,5 +40,13 @@ router
     .route("/setting/get/:propertyId")
     .get(authMiddleware, PropertyController.getPropertySetting);
 
+router
+    .route("/polish-prompt")
+    .post(authMiddleware, PropertyController.polishUserPrompt);
+
+router
+    .route("/get-constant-prompt")
+    .get(authMiddleware, PropertyController.getConstantPrompt);
+
 
 module.exports = router;
