@@ -13,7 +13,8 @@ class WebHookController {
         const {
             webhook_name, description, status, webhook_url, http_method, payload_format,
             authentication_type, secret_token, signature_header_name, payload, header,
-            propertyId, form_flow, file_type, file_size, min_date, max_date, max_len, min_len
+            propertyId, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
+            isMapped
         } = req.body;
 
         const data = req.data; // from auth middleware;
@@ -40,7 +41,8 @@ class WebHookController {
         const insert = await webhookModel.create({
             user_id: data.id, property_id: propertyId,
             webhook_name, description, status, webhook_url, http_method, payload_format,
-            authentication_type, secret_token, signature_header_name, payload, header, form_flow
+            authentication_type, secret_token, signature_header_name, payload, header, form_flow,
+            isMapped
         })
 
         if (!insert) {
@@ -57,7 +59,8 @@ class WebHookController {
         const {
             webhook_name, description, status, webhook_url, http_method, payload_format,
             authentication_type, secret_token, signature_header_name, payload, header,
-            id, form_flow, file_type, file_size, min_date, max_date, max_len, min_len
+            id, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
+            isMapped
         } = req.body;
 
         const data = req.data; // from auth middleware;
@@ -89,7 +92,8 @@ class WebHookController {
         const update = await webhookModel.updateOne({ _id: id }, {
             $set: {
                 webhook_name, description, status, webhook_url, http_method, payload_format,
-                authentication_type, secret_token, signature_header_name, payload, header, form_flow
+                authentication_type, secret_token, signature_header_name, payload, header, form_flow,
+                isMapped
             }
         })
 
@@ -548,7 +552,7 @@ class WebHookController {
         if (!userDescription) {
             throw new ApiError(400, "Webhook description is required.");
         }
-        
+
         const llm = new ChatGroq({
             model: "openai/gpt-oss-20b",
             apiKey: process.env.GROQ_API_KEY,
@@ -584,6 +588,74 @@ class WebHookController {
 
         res.status(200).json({ data: response.content });
     }
+
+    static async exportWebhookPayload(req, res) {
+        const { payload, lang } = req.body;
+
+        if (!payload || !lang) {
+            throw new ApiError(400, "payload and lang is required.");
+        }
+
+        const llm = new ChatGroq({
+            model: "openai/gpt-oss-20b",
+            apiKey: process.env.GROQ_API_KEY,
+        });
+
+        const response = await llm.invoke([
+            {
+                role: "system",
+                content: `
+                    You are an expert HTTP request data capture code generator.
+
+Your job is to generate executable code that captures ALL data received by an HTTP request and prints/logs that data.
+
+STRICT RULES:
+
+1. Return ONLY source code.
+2. Never return Markdown code fences.
+3. Never explain the code.
+4. Never add introductory or concluding text.
+5. Capture both GET and POST request data.
+6. Capture GET query parameters.
+7. Capture POST request body data.
+8. Capture form data when applicable.
+9. Capture JSON request bodies when applicable.
+10. Capture URL-encoded request bodies when applicable.
+11. Print/log the captured data.
+12. Do NOT send the captured data anywhere.
+13. Do NOT make any HTTP request.
+14. Do NOT use YOUR_WEBHOOK_URL.
+15. Do NOT add authentication or webhook logic.
+16. Do not assume a fixed field structure.
+17. The code must capture arbitrary fields dynamically.
+18. Preserve the original values and data types whenever possible.
+19. Use the standard request/input APIs of the requested language/framework.
+20. Generate syntactically valid and executable code.
+21. Use idiomatic conventions for the requested language.
+22. The output should be suitable for testing/debugging incoming request data.
+
+The generated program should print the captured request data in a clear JSON-like structure.
+                `
+            },
+            {
+                role: "user",
+                content: `
+                Generate the webhook request code for:
+
+                Target:
+                ${lang}
+
+                Payload:
+                ${JSON.stringify(payload, null, 2)}
+                `
+            }
+        ]);
+
+        res.status(200).json({
+            data: response.content
+        });
+    }
+
 
 }
 

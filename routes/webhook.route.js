@@ -40,6 +40,9 @@ router
     .route("/generate-description")
     .post(WebhhookController.generateDescription);
 
+router
+    .route("/export-webhook-payload")
+    .post(WebhhookController.exportWebhookPayload);
 
 
 module.exports = router;

@@ -1,6 +1,7 @@
 const propertySettingModel = require('../models/propertySetting.model');
 const Constant = require('./Constant');
 
+
 const generatePrompt = async (propertyId) => {
     const propertySetting = await propertySettingModel.findOne({
         property_id: propertyId
@@ -108,34 +109,73 @@ const generatePrompt = async (propertyId) => {
 
     const knowledgeStrictness = propertySetting.knowledge_strictness
         ? `
-            Answer questions strictly based on the available knowledge. If the required information is not available, clearly state that you do not have enough information instead of guessing.
+            You must answer factual questions ONLY using the provided Context or available tool results.
+
+            Rules:
+            - Do not use outside or general knowledge.
+            - Do not guess or make assumptions.
+            - If the answer is not available in the Context or tool results, say:
+            "I couldn't find that information in the available data."
         `
         : `
-            You may use general knowledge when appropriate, but do not present uncertain information as fact.
+            You should use the provided Context as the primary source when it is relevant.
+
+            However, you are also allowed to use your general knowledge to answer questions that are not covered by the Context.
+
+            The business or domain you are assisting belongs to the following industry:
+
+            **Industry: ${propertySetting.business_type}**
+
+            When answering questions related to this industry:
+            - Adapt your responses to the ${propertySetting.business_type} industry.
+            - Prefer terminology, examples, use cases, and practical guidance relevant to the ${propertySetting.business_type} industry.
+            - Consider the typical needs and context of users in this industry.
+            - When multiple valid answers are possible, prefer the answer most relevant to the ${propertySetting.business_type} industry.
+            - Do not force the industry into answers when it is not relevant to the user's question.
+
+            For example:
+            - If the user asks about information from the crawled website, prioritize the provided Context.
+            - If the user asks a general question such as "What is Python?", "What is JavaScript?", or "What is AI?", answer using your general knowledge.
+            - When appropriate, explain general concepts using examples relevant to the ${propertySetting.business_type} industry.
+            - Do not refuse a general question simply because the information is missing from the Context.
+
+            If a tool such as web search is available, use it only when current, real-time, or additional information is necessary.
+
+            Do not present uncertain or unverified information as fact.
         `;
 
     const prompt = `
+        You are a helpful AI assistant.
+
+        ## Custom Instructions
+
         ${propertySetting.custom_system_prompt || Constant.DEFAULT_PROMPT}
 
         ## Behavior
+
         ${behavesWithHumanMap[propertySetting.behaves_with_human] || behavesWithHumanMap.helpful_assistant}
 
         ## Creativity
+
         ${responseCreativityMap[propertySetting.response_creativity] || responseCreativityMap.balanced}
 
         ## Response Length
+
         ${responseLengthMap[propertySetting.response_length] || responseLengthMap.medium}
 
         ## Language
+
         ${languageMap[propertySetting.language] || languageMap.auto}
 
-        ## Knowledge Policy
-        ${knowledgeStrictness}
-
         ## Tone of Voice
+
         ${toneOfVoiceMap[propertySetting.tone_of_voice] || toneOfVoiceMap.helpful}
 
+        ## Knowledge Policy
+
+        ${knowledgeStrictness}
     `;
+
 
     return prompt.trim();
 };

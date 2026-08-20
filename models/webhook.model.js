@@ -70,6 +70,10 @@ const webhookSchema = new mongoose.Schema({
             header_value: String
         }
     ],
+    isMapped: {
+        type: Boolean,
+        default: false
+    },
     is_del: {
         type: Boolean,
         default: false
