@@ -14,7 +14,7 @@ class WebHookController {
             webhook_name, description, status, webhook_url, http_method, payload_format,
             authentication_type, secret_token, signature_header_name, payload, header,
             propertyId, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
-            isMapped
+            is_mapped, user_raw_payload, mapped_json
         } = req.body;
 
         const data = req.data; // from auth middleware;
@@ -42,7 +42,7 @@ class WebHookController {
             user_id: data.id, property_id: propertyId,
             webhook_name, description, status, webhook_url, http_method, payload_format,
             authentication_type, secret_token, signature_header_name, payload, header, form_flow,
-            isMapped
+            is_mapped, user_raw_payload, mapped_json
         })
 
         if (!insert) {
@@ -60,7 +60,7 @@ class WebHookController {
             webhook_name, description, status, webhook_url, http_method, payload_format,
             authentication_type, secret_token, signature_header_name, payload, header,
             id, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
-            isMapped
+            is_mapped, user_raw_payload, mapped_json
         } = req.body;
 
         const data = req.data; // from auth middleware;
@@ -93,7 +93,7 @@ class WebHookController {
             $set: {
                 webhook_name, description, status, webhook_url, http_method, payload_format,
                 authentication_type, secret_token, signature_header_name, payload, header, form_flow,
-                isMapped
+                is_mapped, user_raw_payload, mapped_json
             }
         })
 
