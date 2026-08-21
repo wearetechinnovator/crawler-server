@@ -20,7 +20,9 @@ class WidgetController {
             input_area_bg, header_logo, bot_name, subtitle, online_status, minimize_button, close_button,
             header_bg, header_text_bg, window_width, window_height, bot_bubble_bg, bot_bubble_text, user_bubble_bg,
             user_bubble_text, bubble_radius, bubble_spacing, remove_logo, show_window_shadow, window_animation,
-            show_window_bg_img
+            show_window_bg_img,
+
+            whatsapp_number, phone_number, email, contact_icon_bg, contact_icon_fg
         } = req.body;
         const data = req.data; // from auth middleware;
 
@@ -95,7 +97,9 @@ class WidgetController {
                 input_area_bg, header_logo: headerLogoName, bot_name, subtitle, online_status, minimize_button,
                 close_button, header_bg, header_text_bg, window_width, window_height, bot_bubble_bg, bot_bubble_text,
                 user_bubble_bg, user_bubble_text, bubble_radius, bubble_spacing, show_window_shadow, window_animation,
-                show_window_bg_img
+                show_window_bg_img,
+
+                whatsapp_number, phone_number, email, contact_icon_bg, contact_icon_fg
             }
         }, { upsert: true })
 

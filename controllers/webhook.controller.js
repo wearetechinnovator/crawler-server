@@ -30,7 +30,7 @@ class WebHookController {
 
 
         // Check existance;
-        const isExist = await webhookModel.findOne({ webhook_name });
+        const isExist = await webhookModel.findOne({ webhook_name, property_id: propertyId });
 
         if (isExist) {
             throw new ApiError(409, "Webhook already exist");
@@ -79,7 +79,7 @@ class WebHookController {
         const isExist = await webhookModel.findOne({
             webhook_name,
             _id: {
-                $ne: id
+                $ne: id,
             }
         });
 
@@ -91,9 +91,10 @@ class WebHookController {
         // Update Data
         const update = await webhookModel.updateOne({ _id: id }, {
             $set: {
-                webhook_name, description, status, webhook_url, http_method, payload_format,
-                authentication_type, secret_token, signature_header_name, payload, header, form_flow,
-                is_mapped, user_raw_payload, mapped_json
+                webhook_name, description, status, webhook_url, http_method, payload_format, authentication_type,
+                secret_token, signature_header_name, payload, header, form_flow, is_mapped,
+                ...(!is_mapped ? { user_raw_payload: "" } : { user_raw_payload: user_raw_payload }),
+                ...(!is_mapped ? { mapped_json: "" } : { mapped_json: mapped_json }),
             }
         })
 
@@ -261,6 +262,77 @@ class WebHookController {
             let body;
             const payload = hook.payload || [];
 
+            const mappedJson = JSON.parse(hook.mapped_json);
+
+            const buildNestedJson = (fields) => {
+                const finalReturnData = {};
+
+                for (const field of fields) {
+                    const path = field.field_name.split(".");
+                    let current = finalReturnData;
+
+                    path.forEach((key, index) => {
+                        const isLast = index === path.length - 1;
+
+                        if (isLast) {
+                            if (field.type === "object") {
+                                if (!current[key]) {
+                                    current[key] = {};
+                                }
+                            } else if (field.type === "array") {
+                                if (!current[key]) {
+                                    current[key] = [];
+                                }
+                            } else {
+                                let value;
+                                if (field.is_empty) {
+                                    value = "";
+                                }
+                                else if (field.map_with === "other") {
+                                    value = field.default_value;
+                                }
+                                else if (field.map_with === "timestamp") {
+                                    let timestamp;
+
+                                    if (field.default_value === "date") {
+                                        timestamp = new Date().toISOString().split("T")[0];
+
+                                    } else if (field.default_value === "time") {
+                                        timestamp = new Date().toTimeString().split(" ")[0];
+
+                                    } else if (field.default_value === "datetime-local") {
+                                        const now = new Date();
+                                        const pad = (num) => String(num).padStart(2, "0");
+                                        timestamp =
+                                            `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+                                            `T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+                                    } else if (field.default_value === "iso") {
+                                        timestamp = new Date().toISOString();
+                                    }
+
+                                    value = timestamp;
+                                }
+                                else {
+                                    value = result[field.map_with]
+                                }
+
+                                current[key] = value;
+                            }
+                        } else {
+                            if (!current[key]) {
+                                current[key] = {};
+                            }
+
+                            current = current[key];
+                        }
+                    });
+                }
+
+                return finalReturnData;
+            };
+
+            const finalMapJson = buildNestedJson(mappedJson);
 
             // #region ----Hook validation----
             if (!payload || payload.length < 1) {
@@ -499,6 +571,7 @@ class WebHookController {
                     } else {
                         body.append(field.field_name, value);
                     }
+
                 }
             }
 
@@ -518,7 +591,7 @@ class WebHookController {
                 url: hook.webhook_url,
                 method: hook.http_method,
                 headers,
-                data: body,
+                data: hook.is_mapped ? finalMapJson : body,
                 timeout: 10000,
                 validateStatus: () => true
             });
@@ -538,7 +611,6 @@ class WebHookController {
             return res.status(200).json({ data: response.data })
 
         } catch (err) {
-            console.log(err)
             if (err.code === "ECONNABORTED") {
                 return res.status(504).json({ err: "Request timed out" });
             }

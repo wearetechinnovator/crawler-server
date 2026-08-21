@@ -85,7 +85,13 @@ const widgetSettingSchema = new mongoose.Schema({
     show_window_bg_img: {
         type: Boolean,
         default: false
-    }
+    },
+    
+    whatsapp_number: String,
+    phone_number: String,
+    email: String,
+    contact_icon_bg: String,
+    contact_icon_fg: String,
 }, { timestamps: true });
 
 const widgetModel = mongoose.model('widget_settings', widgetSettingSchema);

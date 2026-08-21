@@ -1,11 +1,7 @@
 const ApiError = require("../utils/ApiError");
 const propertyModel = require("../models/property.model");
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-const axios = require('axios');
 const Constant = require("../utils/Constant");
-const { propertyVerification } = require("../service/websiteVerification");
 const crawlLogModel = require("../models/crawlLog.model");
 const { default: mongoose } = require("mongoose");
 const propertySettingModel = require("../models/propertySetting.model")
@@ -150,7 +146,6 @@ class PropertyController {
             {
                 $project: {
                     secure_key: 0,
-                    public_key: 0,
                 }
             }
 
@@ -356,7 +351,6 @@ class PropertyController {
         res.status(200).json({ data: response.content });
 
     }
-
 
     static async getConstantPrompt(req, res) {
         res.status(200).json({ data: Constant.DEFAULT_PROMPT });

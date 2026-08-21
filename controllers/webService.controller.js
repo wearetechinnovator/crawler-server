@@ -268,7 +268,7 @@ class WebServiceController {
                 else if (err?.status === 400) {
                     return res.status(200).json({
                         msg: "Query executed successfully",
-                        data: "I couldn't find that information in the available data.",
+                        data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
                         hook: null,
                         type: "msg"
                     });
