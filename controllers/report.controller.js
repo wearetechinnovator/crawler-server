@@ -3,7 +3,7 @@ const propertyModel = require("../models/property.model");
 const conversationModel = require("../models/conversation.model");
 const { default: mongoose } = require("mongoose");
 const crawlLogModel = require("../models/crawlLog.model");
-const webhookLogModel = require("../models/webhookLog.model")
+const webhookLogModel = require("../models/webhookLog.model");
 
 
 class ReportController {
@@ -106,7 +106,6 @@ class ReportController {
 
         const properties = await propertyModel.find({
             is_del: false,
-            is_verified: true,
             user_id: new mongoose.Types.ObjectId(data.id)
         });
 
@@ -165,7 +164,6 @@ class ReportController {
 
         const properties = await propertyModel.find({
             is_del: false,
-            is_verified: true,
             user_id: new mongoose.Types.ObjectId(data.id)
         });
 

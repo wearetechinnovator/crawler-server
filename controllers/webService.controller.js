@@ -255,8 +255,6 @@ class WebServiceController {
                     type: hookData ? "form" : "msg"
                 });
 
-                break;
-
             } catch (err) {
                 if (err?.status === 429) {
                     await updateGroqKey(groqKey);
@@ -284,6 +282,7 @@ class WebServiceController {
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+        let groqKey = await getGroqKey();
 
         if (!query) {
             throw new ApiError(400, "Query is required");
@@ -295,7 +294,6 @@ class WebServiceController {
             is_del: false,
         });
 
-
         if (!property) {
             throw new ApiError(400, "Invalid property requested!");
         }
@@ -306,86 +304,112 @@ class WebServiceController {
         const userData = await userModel.findOne({ _id: property.user_id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
-        const historyWithoutForm = JSON.parse(history).filter((h) => h.type !== 'form') || []
+        const historyWithoutForm = JSON.parse(history).filter((h) => h.type !== 'form') || [];
 
-        // Vector search (keeping LangChain only for embeddings + retrieval)
+
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
             dtype: "q8"
         });
+
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
             embeddings,
             { client: Qdrantclient, collectionName: userData.vector_collection_name }
         );
 
+
         const results = await vectorStore.similaritySearch(query, 5, {
             must: [
                 {
                     key: "metadata.propertyId",
-                    match: { value: property._id.toString() }
+                    match: { value: propertyId.toString() }
                 }
             ]
         });
-
+        
         const context = results.map((doc) => doc.pageContent).join("\n\n");
 
-        // Get Dynamic Tools
-        const toolsArr = await generateTools({ propertyId: propertyId, req, res });
+        while (true) {
+            try {
+                // Get Dynamic Tools
+                const toolsArr = await generateTools({ propertyId: propertyId, req, res });
 
-        const llm = new ChatGroq({
-            model: "openai/gpt-oss-20b",
-            apiKey: process.env.GROQ_API_KEY,
-        });
+                const llm = new ChatGroq({
+                    model: "openai/gpt-oss-20b",
+                    apiKey: groqKey,
+                });
 
-        const agent = createAgent({
-            model: llm,
-            tools: [...toolsArr]
-        })
+                const agent = createAgent({
+                    model: llm,
+                    tools: [...toolsArr]
+                })
 
-        const systemPrompt = await generatePrompt(propertyId);
-        const response = await agent.invoke({
-            messages: [
-                {
-                    role: "system",
-                    content: `
-                    ${systemPrompt}
+                const systemPrompt = await generatePrompt(propertyId);
 
-                    Previous Chat History:
-                    ${historyWithoutForm || ''}
+                const response = await agent.invoke({
+                    messages: [
+                        {
+                            role: "system",
+                            content: ` ${systemPrompt}
 
-                    Context:
-                    ${context}`
-                },
-                {
-                    role: "user",
-                    content: query
+                            Previous Chat History:
+                            ${historyWithoutForm || ''}
+
+                            Context:
+                            ${context}`
+                        },
+                        {
+                            role: "user",
+                            content: query
+                        }
+                    ]
+                });
+
+                const finalMessage = response.messages[response.messages.length - 1];
+
+                const botReply = finalMessage.content;
+                const hookData = tempCache.get(propertyId);
+
+                eventEmitter.emit("save-conversation", {
+                    userId: userData._id,
+                    propertyId,
+                    query,
+                    botReply,
+                    ip_address: ip,
+                    chat_id: chatId
+                })
+
+                tempCache.delete(propertyId); // Clear cache;
+
+                return res.status(200).json({
+                    msg: "Query executed successfully",
+                    data: botReply,
+                    hook: hookData,
+                    type: hookData ? "form" : "msg"
+                });
+
+            } catch (err) {
+                console.log(err);
+                if (err?.status === 429) {
+                    await updateGroqKey(groqKey);
+                    groqKey = await getGroqKey();
+
+                    continue;
                 }
-            ]
-        });
 
-        const finalMessage = response.messages[response.messages.length - 1];
+                else if (err?.status === 400) {
+                    return res.status(200).json({
+                        msg: "Query executed successfully",
+                        data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
+                        hook: null,
+                        type: "msg"
+                    });
+                }
 
-        const botReply = finalMessage.content;
-        const hookData = tempCache.get(propertyId);
-
-        // Save chat history
-        eventEmitter.emit("save-conversation", {
-            propertyId,
-            query,
-            botReply,
-            ip_address: ip,
-            chat_id: chatId
-        })
-
-        tempCache.delete(propertyId); // Clear cache;
-
-        return res.status(200).json({
-            msg: "Query executed successfully",
-            data: botReply,
-            hook: hookData,
-            type: hookData ? "form" : "msg"
-        });
+                break;
+            }
+        }
     }
 
     // #region ===Conversation==

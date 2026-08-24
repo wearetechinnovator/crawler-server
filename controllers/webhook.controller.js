@@ -3,7 +3,7 @@ const webhookLogModel = require("../models/webhookLog.model");
 const ApiError = require("../utils/ApiError");
 const axios = require("axios");
 const eventEmitter = require('../events/event');
-const { fileTypeFromBuffer } = require("file-type")
+const { fileTypeFromBuffer } = require("file-type");
 const { ChatGroq } = require("@langchain/groq");
 
 
@@ -119,7 +119,7 @@ class WebHookController {
             filterData.property_id = propertyId;
         }
 
-        const webhooks = await webhookModel.find(filterData).sort({ _id: -1 })
+        const webhooks = await webhookModel.find(filterData).sort({ _id: -1 });
 
         return res.status(200).json({ data: webhooks });
     }
@@ -611,6 +611,7 @@ class WebHookController {
             return res.status(200).json({ data: response.data })
 
         } catch (err) {
+            console.log(err)
             if (err.code === "ECONNABORTED") {
                 return res.status(504).json({ err: "Request timed out" });
             }
@@ -727,7 +728,6 @@ The generated program should print the captured request data in a clear JSON-lik
             data: response.content
         });
     }
-
 
 }
 
