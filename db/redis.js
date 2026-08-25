@@ -1,5 +1,4 @@
 const Redis = require("ioredis");
-const { hostname } = require("zod");
 
 const redis = new Redis({
     host: process.env.REDIS_HOST || "localhost",

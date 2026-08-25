@@ -5,7 +5,6 @@ const knowledgeSourceModel = require("../models/knowledgeSource.model");
 
 
 eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
-
     try {
         const logData = {
             user_id: data.userId,
@@ -13,24 +12,19 @@ eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
             website_url: data.url,
             type: data.type
         }
-        const propertyData = {};
 
         if (crawlStatus) {
-            propertyData.is_crawled = "crawled";
-            propertyData.total_endpoints = data.count;
-
             logData.crawl_status = "crawled";
         } else {
-            propertyData.is_crawled = "failed";
             logData.crawl_status = "failed";
         }
 
-        await propertyModel.updateOne({ _id: data.propertyId }, { $set: propertyData });
-
+        // Create Log;
         await crawlLogModel.create(logData);
 
-        const x = await knowledgeSourceModel.updateOne({ _id: data.knowledgeId }, {
-            $set: { is_crawled: "crawled" }
+        // Update Knowledge Source Status and store all crawled URLs;
+        await knowledgeSourceModel.updateOne({ _id: data.knowledgeId }, {
+            $set: { is_crawled: "crawled", crawled_url: data.crawledUrl }
         })
 
     } catch (err) {

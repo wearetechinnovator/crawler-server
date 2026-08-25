@@ -27,6 +27,7 @@ const worker = new Worker("crawler", async (job) => {
     let success = false;
     let totalCount = null;
     let finalChunks = [];
+    let crawledUrl = [];
 
     try {
         if (data.type === "website") {
@@ -40,10 +41,11 @@ const worker = new Worker("crawler", async (job) => {
                 propertyId: data.propertyId
             });
 
-            const { chunks, count } = await crawler.start();
+            const { chunks, count, urls } = await crawler.start();
 
             finalChunks = chunks;
             totalCount = count;
+            crawledUrl = urls;
         }
         else if (data.type === "pdf") {
             const pdfText = await extractPdf(data.filePath);
@@ -137,7 +139,8 @@ const worker = new Worker("crawler", async (job) => {
                 url: data.url,
                 count: totalCount,
                 type: data.type,
-                knowledgeId: data.knowledgeId
+                knowledgeId: data.knowledgeId,
+                crawledUrl
             }
         })
 

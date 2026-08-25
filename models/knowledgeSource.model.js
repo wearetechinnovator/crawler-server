@@ -18,10 +18,7 @@ const knowledgeSourceSchema = new mongoose.Schema({
     },
     name: String,
     last_crawl: Date,
-    total_endpoints: {
-        type: Number,
-        default: 0
-    },
+    crawled_url: [],
     secure_key: String,
     is_crawled: {
         enum: ['pending', 'crawling', 'crawled', 'failed'],

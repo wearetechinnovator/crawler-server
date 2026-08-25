@@ -24,10 +24,13 @@ class Crawler {
 
         this.finalChunks = [];
 
+        this.allUrls = [];
+
         this.browser = null;
         this.context = null;
 
         this.siteInfoSend = false;
+
     }
 
     async init() {
@@ -52,9 +55,7 @@ class Crawler {
         try {
             const parsed = new URL(url);
             parsed.hash = "";
-            return parsed
-                .toString()
-                .replace(/\/$/, "");
+            return parsed.toString().replace(/\/$/, "");
         } catch {
             return null;
         }
@@ -141,10 +142,7 @@ class Crawler {
             const io = getIO();
             io.to(`crawl:${propertyId}`).emit("page_crawling", { url });
         } catch (err) {
-            console.error(
-                "Socket Error:",
-                err.message
-            );
+            console.error("Socket Error:", err.message);
         }
     }
 
@@ -153,10 +151,7 @@ class Crawler {
             const io = getIO();
             io.to(`crawl:${propertyId}`).emit(name, data);
         } catch (err) {
-            console.error(
-                "Socket Error:",
-                err.message
-            );
+            console.error("Socket Error:", err.message);
         }
     }
 
@@ -171,13 +166,11 @@ class Crawler {
 
         this.visited.add(url);
 
-        this.sendProgress(
-            this.propertyId,
-            url
-        );
+        const startTime = Date.now();
+
+        this.sendProgress(this.propertyId, url);
 
         const page = await this.context.newPage();
-
 
         try {
             await page.goto(url, {
@@ -225,15 +218,20 @@ class Crawler {
                 );
             }
 
+            const time = Date.now() - startTime;
+
+            this.allUrls.push({
+                url: url,
+                time: time
+            });
+
             const links = await page.$$eval("a", (elements) => elements.map((a) => a.href).filter(Boolean));
 
             for (const link of links) {
                 const normalized = this.normalizeUrl(link);
                 if (normalized && this.isValidUrl(normalized) && !this.visited.has(normalized)) {
                     this.queue.add(() =>
-                        this.crawlPage(
-                            normalized
-                        )
+                        this.crawlPage(normalized)
                     );
                 }
             }
@@ -249,7 +247,7 @@ class Crawler {
 
         try {
             this.queue.add(() =>
-                this.crawlPage( this.startUrl)
+                this.crawlPage(this.startUrl)
             );
 
             await this.queue.onIdle();
@@ -260,7 +258,8 @@ class Crawler {
 
             return {
                 chunks: this.finalChunks,
-                count: this.visited.size
+                count: this.visited.size,
+                urls: this.allUrls
             };
         } finally {
             this.siteInfoSend = false; // For send site info data via Socket;
