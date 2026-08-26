@@ -19,7 +19,7 @@ class Crawler {
         this.visited = new Set();
 
         this.queue = new PQueue({
-            concurrency: options.concurrency || 2
+            concurrency: options.concurrency || 3
         });
 
         this.finalChunks = [];
@@ -39,6 +39,16 @@ class Crawler {
         });
 
         this.context = await this.browser.newContext();
+
+        await this.context.route("**/*", async (route) => {
+            const resourceType = route.request().resourceType();
+
+            if (["image","stylesheet", "font","media"].includes(resourceType)) {
+                await route.abort();
+            } else {
+                await route.continue();
+            }
+        });
     }
 
     async close() {
