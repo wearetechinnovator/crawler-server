@@ -26,6 +26,8 @@ const { saveFile } = require("../utils/saveFile");
 const Constant = require("../utils/Constant");
 const generatePrompt = require("../utils/generatePrompt");
 const { getGroqKey, updateGroqKey } = require("../utils/getQroqKey");
+const {getSpeach, getSpeach2} = require("../service/textToSpeach")
+
 
 
 
@@ -161,7 +163,7 @@ class WebServiceController {
 
     //#region ===Query Code===
     static async query(req, res) {
-        const { query, history, propertyId, chatId } = req.body;
+        const { query, history, propertyId, chatId, speak = false } = req.body;
         const data = req.data; // from auth middleware
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
         let groqKey = await getGroqKey();
@@ -248,14 +250,21 @@ class WebServiceController {
 
                 tempCache.delete(propertyId); // Clear cache;
 
+                let speach = null;
+                if(speak){
+                    speach = await getSpeach(botReply);
+                }
+
                 return res.status(200).json({
                     msg: "Query executed successfully",
                     data: botReply,
                     hook: hookData,
-                    type: hookData ? "form" : "msg"
+                    type: hookData ? "form" : "msg",
+                    speach: speach?.toString("base64") || null
                 });
 
             } catch (err) {
+                console.log(err);
                 if (err?.status === 429) {
                     await updateGroqKey(groqKey);
                     groqKey = await getGroqKey();
@@ -327,7 +336,7 @@ class WebServiceController {
                 }
             ]
         });
-        
+
         const context = results.map((doc) => doc.pageContent).join("\n\n");
 
         while (true) {
