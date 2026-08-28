@@ -262,19 +262,19 @@ class PropertyController {
         let {
             propertyId,
             behaves_with_human, response_creativity, response_length,
-            language, knowledge_strictness, custom_system_prompt, tone_of_voice
+            language, knowledge_strictness, custom_system_prompt, tone_of_voice, behavior_equalizer
         } = req.body;
         const data = req.data; // from auth middleware 
 
 
-        if (custom_system_prompt.trim() === Constant.DEFAULT_PROMPT.trim()) {
+        if (custom_system_prompt?.trim() === Constant.DEFAULT_PROMPT?.trim()) {
             custom_system_prompt = ""
         }
 
         const update = await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
             $set: {
                 behaves_with_human, response_creativity, response_length,
-                language, knowledge_strictness, custom_system_prompt, tone_of_voice
+                language, knowledge_strictness, custom_system_prompt, tone_of_voice, behavior_equalizer
             }
         }, { upsert: true })
 

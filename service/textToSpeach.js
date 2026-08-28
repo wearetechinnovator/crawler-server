@@ -1,6 +1,8 @@
 const { KokoroTTS } = require('kokoro-js');
 const axios = require('axios')
 const FormData = require("form-data");
+const { SarvamAIClient } = require("sarvamai");
+const fs = require("node:fs")
 
 
 
@@ -69,6 +71,7 @@ const getSpeach = async (text) => {
 
 }
 
+// Eleven Labs
 const getSpeach2 = async (text) => {
     try {
         const voiceId = "gHu9GtaHOXcSqFTK06ux";
@@ -99,7 +102,115 @@ const getSpeach2 = async (text) => {
     }
 }
 
+// Sarvam AI
+const getSpeach3 = async (text) => {
+    try {
+        const client = new SarvamAIClient({
+            apiSubscriptionKey: "sk_67lkar37_4S8xYCLHQk7YIxgTRdY9S4oX",
+        });
+
+        const response = await client.textToSpeech.convertStream({
+            text: text,
+            target_language_code: "en-IN",
+            speaker: "ritu",
+            model: "bulbul:v3",
+            pace: 1,
+            speech_sample_rate: 22050,
+        });
+
+        const audio = Buffer.from(await response.arrayBuffer());
+        fs.writeFileSync("output.mp3", audio);
+
+        return audio;
+
+    } catch (err) {
+        return null;
+    }
+}
+
+// Gemini
+const getSpeach4 = async (text) => {
+    const fs = require('fs');
+
+    // Raw 24kHz PCM Audio-কে Playable WAV File-এ কনভার্ট করার হেলপার ফাংশন
+    function pcmToWavBuffer(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+        const dataSize = pcmBuffer.length;
+        const header = Buffer.alloc(44);
+
+        header.write("RIFF", 0);
+        header.writeUInt32LE(36 + dataSize, 4);
+        header.write("WAVE", 8);
+        header.write("fmt ", 12);
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20); // Raw PCM
+        header.writeUInt16LE(numChannels, 22);
+        header.writeUInt32LE(sampleRate, 24);
+        header.writeUInt32LE((sampleRate * numChannels * bitsPerSample) / 8, 28);
+        header.writeUInt16LE((numChannels * bitsPerSample) / 8, 32);
+        header.writeUInt16LE(bitsPerSample, 34);
+        header.write("data", 36);
+        header.writeUInt32LE(dataSize, 40);
+
+        return Buffer.concat([header, pcmBuffer]);
+    }
+
+    try {
+        const apiKey = process.env.GEMINI_API_KEY || "AQ.Ab8RN6IPU6dIrMjnKSXyOdWLwTpQsOX8fndStMoQTid4h4jHAg";
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+
+        const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                contents: [
+                    {
+                        parts: [{ text: text }]
+                    }
+                ],
+                generationConfig: {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                        voiceConfig: {
+                            prebuiltVoiceConfig: {
+                                voiceName: "Kore" // Female Voice Persona
+                            }
+                        }
+                    }
+                }
+            })
+        });
+
+        const data = await response.json();
+        const part = data.candidates?.[0]?.content?.parts?.[0];
+
+        if (!part?.inlineData?.data) {
+            throw new Error(data.error?.message || "Gemini API থেকে অডিও পাওয়া যায়নি");
+        }
+
+        const rawAudioBuffer = Buffer.from(part.inlineData.data, "base64");
+        const mimeType = part.inlineData.mimeType || "";
+
+        // অডিওটি PCM ফরম্যাটে থাকলে WAV ফরম্যাটে কনভার্ট করা হচ্ছে
+        const audioBuffer = (mimeType.includes("pcm") || mimeType.includes("L16") || mimeType.includes("raw"))
+            ? pcmToWavBuffer(rawAudioBuffer, 24000, 1, 16)
+            : rawAudioBuffer;
+
+        // অডিও ফাইল তৈরি হচ্ছে output.wav নামে
+        fs.writeFileSync("output.wav", audioBuffer);
+
+
+        return audioBuffer;
+
+    } catch (err) {
+        console.error("Gemini TTS Error:", err);
+        return null;
+    }
+}
+
+
 module.exports = {
     getSpeach,
-    getSpeach2
+    getSpeach2,
+    getSpeach3,
+    getSpeach4
 }

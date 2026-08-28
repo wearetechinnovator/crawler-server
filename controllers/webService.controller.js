@@ -26,7 +26,7 @@ const { saveFile } = require("../utils/saveFile");
 const Constant = require("../utils/Constant");
 const generatePrompt = require("../utils/generatePrompt");
 const { getGroqKey, updateGroqKey } = require("../utils/getQroqKey");
-const {getSpeach, getSpeach2} = require("../service/textToSpeach")
+const {getSpeach, getSpeach2, getSpeach3, getSpeach4} = require("../service/textToSpeach");
 
 
 
@@ -166,7 +166,8 @@ class WebServiceController {
         const { query, history, propertyId, chatId, speak = false } = req.body;
         const data = req.data; // from auth middleware
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
-        let groqKey = await getGroqKey();
+        // let groqKey = await getGroqKey();
+        let groqKey = process.env.GROQ_API_KEY
 
         if (!query) {
             throw new ApiError(400, "Query is required.");
@@ -251,9 +252,10 @@ class WebServiceController {
                 tempCache.delete(propertyId); // Clear cache;
 
                 let speach = null;
-                if(speak){
-                    speach = await getSpeach(botReply);
-                }
+
+                // if(speak){
+                //     speach = await getSpeach3(botReply);
+                // }
 
                 return res.status(200).json({
                     msg: "Query executed successfully",
@@ -266,10 +268,10 @@ class WebServiceController {
             } catch (err) {
                 console.log(err);
                 if (err?.status === 429) {
-                    await updateGroqKey(groqKey);
-                    groqKey = await getGroqKey();
+                    // await updateGroqKey(groqKey);
+                    // groqKey = await getGroqKey();
 
-                    continue;
+                    // continue;
                 }
 
                 else if (err?.status === 400) {
@@ -291,7 +293,8 @@ class WebServiceController {
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
-        let groqKey = await getGroqKey();
+        // let groqKey = await getGroqKey();
+        let groqKey = process.env.GROQ_API_KEY
 
         if (!query) {
             throw new ApiError(400, "Query is required");
@@ -401,10 +404,11 @@ class WebServiceController {
             } catch (err) {
                 console.log(err);
                 if (err?.status === 429) {
-                    await updateGroqKey(groqKey);
-                    groqKey = await getGroqKey();
+                    // await updateGroqKey(groqKey);
+                    // groqKey = await getGroqKey();
 
-                    continue;
+                    // continue;
+                    return res.status(429).json({err: "Rate Limit Exceeded, Please wait some time"})
                 }
 
                 else if (err?.status === 400) {

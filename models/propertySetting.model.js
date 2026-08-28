@@ -37,7 +37,8 @@ const propertySettingSchema = new mongoose.Schema({
     tone_of_voice: {
         type: String,
         default: 'professional'
-    }
+    },
+    behavior_equalizer: String,
 }, { timestamps: true });
 
 const propertySettingModel = new mongoose.model("property_settings", propertySettingSchema);

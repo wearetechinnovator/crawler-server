@@ -18,7 +18,7 @@ initializeSocket(httpServer);
 
 connection().then(con => {
     if (con) {
-        activeGroqKey();
+        // activeGroqKey();
         
         httpServer.listen(PORT, async () => {
             console.log("[*] Database Run");
