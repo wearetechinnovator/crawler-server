@@ -86,12 +86,24 @@ const widgetSettingSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
-    
+
     whatsapp_number: String,
     phone_number: String,
     email: String,
     contact_icon_bg: String,
     contact_icon_fg: String,
+    speak_rate: {
+        type: Number,
+        default: 1
+    },
+    speak_pitch: {
+        type: Number,
+        default: 1
+    },
+    speak_volume: {
+        type: Number,
+        default: 1
+    }
 }, { timestamps: true });
 
 const widgetModel = mongoose.model('widget_settings', widgetSettingSchema);
