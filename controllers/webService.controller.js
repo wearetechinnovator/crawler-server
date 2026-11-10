@@ -165,7 +165,9 @@ class WebServiceController {
     static async query(req, res) {
         const { query, history, propertyId, chatId, speak = false } = req.body;
         const data = req.data; // from auth middleware
+
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+
         // let groqKey = await getGroqKey();
         let groqKey = process.env.GROQ_API_KEY
 
@@ -240,6 +242,7 @@ class WebServiceController {
                 const botReply = finalMessage.content;
                 const hookData = tempCache.get(propertyId);
 
+                // Save Conversation
                 eventEmitter.emit("save-conversation", {
                     userId: data.id,
                     propertyId,

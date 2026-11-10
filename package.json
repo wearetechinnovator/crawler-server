@@ -11,6 +11,7 @@
   "description": "",
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
+    "@img/sharp-win32-x64": "^0.35.5",
     "@langchain/community": "^1.1.28",
     "@langchain/core": "^1.1.48",
     "@langchain/groq": "^1.2.1",
@@ -34,6 +35,7 @@
     "pdf-parse": "^2.4.5",
     "playwright": "^1.60.0",
     "sarvamai": "^1.1.9",
+    "sharp": "^0.35.5",
     "socket.io": "^4.8.3",
     "xlsx": "^0.18.5",
     "zod": "^4.4.3"
