@@ -5,7 +5,7 @@ const conversationModel = require("../models/conversation.model");
 eventEmitter.on("save-conversation", async ({userId, propertyId, query, botReply, ip_address, chat_id }) => {
     try {
         await conversationModel.updateOne(
-            { chat_id: chat_id },
+            { user_id: userId, property_id: propertyId, chat_id },
             {
                 $push: {
                     messages: {
@@ -15,10 +15,9 @@ eventEmitter.on("save-conversation", async ({userId, propertyId, query, botReply
                         ]
                     }
                 },
-                user_id: userId,
-                property_id: propertyId,
-                chat_id: chat_id,
-                ip_address: ip_address
+                $set: {
+                    ip_address
+                }
             },
             { upsert: true }
         );

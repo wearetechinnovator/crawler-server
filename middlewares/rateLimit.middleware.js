@@ -12,4 +12,15 @@ const loginLimit = rateLimit({
     }
 });
 
-module.exports = { loginLimit };
+const webhookCallLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-8",
+    ipv6Subnet: 56,
+    legacyHeaders: false,
+    message: {
+        err: "Too many submissions. Please try again later."
+    }
+});
+
+module.exports = { loginLimit, webhookCallLimit };

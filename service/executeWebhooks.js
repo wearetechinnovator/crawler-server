@@ -1,5 +1,5 @@
-const axios = require("axios");
 const eventEmitter = require('../events/event');
+const { requestWebhook } = require("../utils/safeWebhookRequest");
 
 
 
@@ -54,12 +54,11 @@ const executeWebhook = async ({ hook, inputs }) => {
             headers = { ...headers, ...extraHeader }
         }
 
-        const response = await axios({
+        const response = await requestWebhook({
             url: hook.webhook_url,
             method: hook.http_method,
             headers,
-            data: body,
-            validateStatus: () => true
+            data: body
         });
 
         eventEmitter.emit("webhook.executed", {

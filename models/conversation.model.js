@@ -29,6 +29,13 @@ const conversationSchema = new mongoose.Schema({
     ]
 }, { timestamps: true });
 
+conversationSchema.index(
+    { user_id: 1, property_id: 1, chat_id: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { chat_id: { $type: "string" } }
+    }
+);
 
 const conversationModel = mongoose.model('conversation', conversationSchema);
 

@@ -27,6 +27,7 @@
     "express-rate-limit": "^8.7.4",
     "file-type": "^22.0.1",
     "ioredis": "^5.11.1",
+    "ipaddr.js": "^2.5.0",
     "jsonwebtoken": "^9.0.3",
     "kokoro-js": "^1.2.1",
     "langchain": "^1.5.3",

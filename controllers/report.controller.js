@@ -35,27 +35,22 @@ class ReportController {
 
 
 
-        // Get Active Properties; &
-        // Get total conversations across all property;
-        const [properties, conversationMessageCount] = await Promise.all([
-            await propertyModel.countDocuments({
+        // Get active properties and conversation sessions for this property.
+        const [properties, conversationCount] = await Promise.all([
+            propertyModel.countDocuments({
                 user_id: new mongoose.Types.ObjectId(data.id),
                 is_del: false,
             }),
 
-            await conversationModel.aggregate([
+            conversationModel.aggregate([
                 {
                     $match: {
                         user_id: new mongoose.Types.ObjectId(data.id),
-                        property_id: new mongoose.Types.ObjectId(propertyId)
+                        property_id: new mongoose.Types.ObjectId(propertyId),
+                        chat_id: { $ne: "chat_bot" }
                     }
                 },
-                {
-                    $unwind: "$messages"
-                },
-                {
-                    $count: "totalMessages"
-                }
+                { $count: "totalConversations" }
             ])
         ])
 
@@ -92,7 +87,7 @@ class ReportController {
 
         return res.status(200).json({
             activeProperty: properties,
-            conversation: conversationMessageCount[0]?.totalMessages || 0,
+            conversation: conversationCount[0]?.totalConversations || 0,
             webhookSuccessRate: successPercentage,
             totalWebhookDelivery: totalDelivery,
             successDelivery: successDelivery,
@@ -170,7 +165,7 @@ class ReportController {
 
             // 3. Get user messages
             const conversations = await conversationModel.aggregate([
-                { $match: { property_id: propertyId } },
+                { $match: { property_id: propertyId, chat_id: { $ne: "chat_bot" } } },
                 { $unwind: "$messages" },
                 {
                     $match: {
@@ -221,7 +216,6 @@ class ReportController {
     }
 
     static async conversationTrande(req, res) {
-        const { date } = req.query;
         const data = req.data //from auth middleware;
 
         const properties = await propertyModel.find({
@@ -231,17 +225,26 @@ class ReportController {
 
         const propertiesIds = properties.map(p => p._id);
 
-        const getConversations = await conversationModel.find({
-            user_id: data.id,
-            property_id: {
-                $in: propertiesIds
+        const conversationCounts = await conversationModel.aggregate([
+            {
+                $match: {
+                    user_id: new mongoose.Types.ObjectId(data.id),
+                    property_id: { $in: propertiesIds },
+                    chat_id: { $ne: "chat_bot" }
+                }
+            },
+            {
+                $group: {
+                    _id: "$property_id",
+                    count: { $sum: 1 }
+                }
             }
-        });
+        ]);
 
-        const trandeData = getConversations.reduce((acc, i) => {
-            acc[i.property_id] = i.messages.length;
+        const trandeData = conversationCounts.reduce((acc, item) => {
+            acc[item._id.toString()] = item.count;
             return acc;
-        }, {})
+        }, {});
 
 
         return res.status(200).json({ data: trandeData })

@@ -29,7 +29,11 @@ const { getGroqKey, updateGroqKey } = require("../utils/getQroqKey");
 const {getSpeach, getSpeach2, getSpeach3, getSpeach4} = require("../service/textToSpeach");
 
 
-
+const toPublicHookForm = (hook) => hook ? ({
+    _id: String(hook._id),
+    payload: hook.payload,
+    form_flow: hook.form_flow
+}) : null;
 
 
 class WebServiceController {
@@ -175,6 +179,10 @@ class WebServiceController {
             throw new ApiError(400, "Query is required.");
         }
 
+        if (typeof chatId !== "string" || !chatId.trim() || chatId.length > 128) {
+            throw new ApiError(400, "A valid chat ID is required.");
+        }
+
         const userData = await userModel.findOne({ _id: data.id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
@@ -263,7 +271,7 @@ class WebServiceController {
                 return res.status(200).json({
                     msg: "Query executed successfully",
                     data: botReply,
-                    hook: hookData,
+                    hook: toPublicHookForm(hookData),
                     type: hookData ? "form" : "msg",
                     speach: speach?.toString("base64") || null
                 });
@@ -301,6 +309,10 @@ class WebServiceController {
 
         if (!query) {
             throw new ApiError(400, "Query is required");
+        }
+
+        if (typeof chatId !== "string" || !chatId.trim() || chatId.length > 128) {
+            throw new ApiError(400, "A valid chat ID is required.");
         }
 
         // Get Property
@@ -400,7 +412,7 @@ class WebServiceController {
                 return res.status(200).json({
                     msg: "Query executed successfully",
                     data: botReply,
-                    hook: hookData,
+                    hook: toPublicHookForm(hookData),
                     type: hookData ? "form" : "msg"
                 });
 
@@ -442,10 +454,13 @@ class WebServiceController {
             throw new ApiError(400, "Property id is required");
         }
 
+        const conversationFilter = {
+            user_id: data.id,
+            property_id: propertyId,
+            chat_id: { $ne: "chat_bot" }
+        };
 
-        const totalData = await conversationModel.countDocuments({
-            property_id: propertyId
-        });
+        const totalData = await conversationModel.countDocuments(conversationFilter);
 
         const totalPages = Math.ceil(totalData / Number(limit)) || 1;
 
@@ -454,9 +469,7 @@ class WebServiceController {
 
 
 
-        const conversationData = await conversationModel.find({
-            property_id: propertyId
-        })
+        const conversationData = await conversationModel.find(conversationFilter)
             .skip(skip)
             .limit(Number(limit))
             .populate("property_id");

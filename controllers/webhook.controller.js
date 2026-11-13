@@ -1,10 +1,12 @@
 const webhookModel = require("../models/webhook.model");
 const webhookLogModel = require("../models/webhookLog.model");
+const propertyModel = require("../models/property.model");
 const ApiError = require("../utils/ApiError");
-const axios = require("axios");
+const mongoose = require("mongoose");
 const eventEmitter = require('../events/event');
 const { fileTypeFromBuffer } = require("file-type");
 const { ChatGroq } = require("@langchain/groq");
+const { requestWebhook } = require("../utils/safeWebhookRequest");
 
 
 
@@ -260,14 +262,47 @@ class WebHookController {
     }
 
     static async callWebhook(req, res) {
-        const { hook, result } = req.body;
+        const { apiKey, hookId, result } = req.body || {};
 
         try {
+            if (
+                typeof apiKey !== "string" ||
+                apiKey.length > 200 ||
+                !mongoose.isValidObjectId(hookId) ||
+                !result ||
+                typeof result !== "object" ||
+                Array.isArray(result)
+            ) {
+                return res.status(400).json({ err: "Invalid webhook submission" });
+            }
+
+            const property = await propertyModel.findOne({
+                public_key: apiKey,
+                is_del: false
+            }).select("_id");
+
+            if (!property) {
+                return res.status(404).json({ err: "Webhook is unavailable" });
+            }
+
+            const hook = await webhookModel.findOne({
+                _id: hookId,
+                property_id: property._id,
+                status: "true",
+                is_del: false
+            }).lean();
+
+            if (!hook) {
+                return res.status(404).json({ err: "Webhook is unavailable" });
+            }
+
             let headers = {};
             let body;
             const payload = hook.payload || [];
 
-            const mappedJson = JSON.parse(hook.mapped_json);
+            const mappedJson = hook.is_mapped
+                ? JSON.parse(hook.mapped_json || "[]")
+                : [];
 
             const buildNestedJson = (fields) => {
                 const finalReturnData = {};
@@ -592,35 +627,35 @@ class WebHookController {
                 headers = { ...headers, ...extraHeader }
             }
 
-            const response = await axios({
+            const response = await requestWebhook({
                 url: hook.webhook_url,
                 method: hook.http_method,
                 headers,
-                data: hook.is_mapped ? finalMapJson : body,
-                timeout: 10000,
-                validateStatus: () => true
+                data: hook.is_mapped ? finalMapJson : body
             });
 
-            // Save Log
             eventEmitter.emit("webhook.executed", {
                 hook,
-                response
+                response: {
+                    status: response.status,
+                    data: { status: response.status }
+                }
             })
 
 
             if (response.status < 200 || response.status >= 300) {
-                return res.status(response.status).json({ err: response.data.err })
+                return res.status(502).json({ err: "Webhook delivery failed" });
             }
 
 
-            return res.status(200).json({ data: response.data })
+            return res.status(200).json({ msg: "Webhook submitted successfully" });
 
         } catch (err) {
-            console.log(err)
-            if (err.code === "ECONNABORTED") {
+            console.error("Webhook submission failed:", err.message);
+            if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
                 return res.status(504).json({ err: "Request timed out" });
             }
-            return res.status(500).json({ err: "Something went wrong" })
+            return res.status(502).json({ err: "Webhook delivery failed" });
         }
     }
 

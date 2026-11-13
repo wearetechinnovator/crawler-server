@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const authMiddleware = require("../middlewares/auth.middleware");
 const WebhhookController = require("../controllers/webhook.controller");
+const { webhookCallLimit } = require("../middlewares/rateLimit.middleware");
 
 
 
@@ -34,7 +35,7 @@ router
 
 router
     .route("/call-hook")
-    .post(WebhhookController.callWebhook);
+    .post(webhookCallLimit, WebhhookController.callWebhook);
 
 router
     .route("/generate-description")
