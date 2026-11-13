@@ -24,7 +24,7 @@ eventEmitter.on("crawlStatus-log", async ({ crawlStatus, data }) => {
 
         // Update Knowledge Source Status and store all crawled URLs;
         await knowledgeSourceModel.updateOne({ _id: data.knowledgeId }, {
-            $set: { is_crawled: "crawled", crawled_url: data.crawledUrl }
+            $set: { is_crawled: logData.crawl_status, crawled_url: data.crawledUrl }
         })
 
     } catch (err) {

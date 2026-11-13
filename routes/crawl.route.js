@@ -17,7 +17,7 @@ router
 
 router
     .route("/get-conversation/:propertyId")
-    .get(WebServiceController.getConversation);
+    .get(authMiddleware, WebServiceController.getConversation);
 
 
 module.exports = router;

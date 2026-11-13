@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const UserController = require("../controllers/user.controller");
 const authMiddleware = require("../middlewares/auth.middleware");
+const {loginLimit} = require("../middlewares/rateLimit.middleware")
 
 
 
@@ -14,7 +15,7 @@ router
 
 router
     .route("/login")
-    .post(UserController.login);
+    .post(loginLimit, UserController.login);
 
 router
     .route("/update")

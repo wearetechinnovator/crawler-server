@@ -205,6 +205,7 @@ class PropertyController {
 
     static async rotateApiKey(req, res) {
         const { propertyId } = req.body;
+        const data = req.data; // from auth middleware;
 
         if (!propertyId) {
             throw new ApiError(400, "Property id is required.");
@@ -213,7 +214,7 @@ class PropertyController {
         // Generate new public key for bot
         const public_key = crypto.randomBytes(20).toString('hex');
 
-        const updateProperty = await propertyModel.updateOne({ _id: propertyId }, {
+        const updateProperty = await propertyModel.updateOne({ _id: propertyId, user_id: data.id }, {
             $set: {
                 public_key
             }

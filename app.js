@@ -8,7 +8,6 @@ const cors = require("cors");
 require('./events/saveConversation.listener.js');
 require("./events/saveWebhookLog.listener.js");
 
-
 const app = express();
 
 app.use(cors());

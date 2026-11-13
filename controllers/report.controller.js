@@ -103,63 +103,6 @@ class ReportController {
 
     }
 
-    // static async popularQuries(req, res) {
-    //     const data = req.data; // from auth middleware;
-
-    //     const properties = await propertyModel.find({
-    //         is_del: false,
-    //         user_id: new mongoose.Types.ObjectId(data.id)
-    //     });
-
-    //     const propertiesIds = properties.map(p => p._id);
-
-    //     const popularQuiry = await conversationModel.aggregate([
-    //         {
-    //             $match: {
-    //                 property_id: {
-    //                     $in: propertiesIds
-    //                 },
-    //                 "messages.role": "user",
-    //                 "messages.content": {
-    //                     $nin: ["", null]
-    //                 }
-    //             }
-    //         },
-    //         {
-    //             $unwind: "$messages"
-    //         },
-    //         {
-    //             $match: {
-    //                 "messages.role": "user"
-    //             }
-    //         },
-    //         {
-    //             $group: {
-    //                 _id: {
-    //                     $toLower: {
-    //                         $trim: {
-    //                             input: "$messages.content"
-    //                         }
-    //                     }
-    //                 },
-    //                 count: {
-    //                     $sum: 1
-    //                 }
-    //             }
-    //         },
-    //         {
-    //             $sort: {
-    //                 count: -1
-    //             }
-    //         },
-    //         {
-    //             $limit: 10
-    //         }
-    //     ])
-
-    //     res.status(200).json({ data: popularQuiry })
-    // }
-
     static async popularQuries(req, res) {
         function cosineSimilarity(a, b) {
             let dot = 0, na = 0, nb = 0;
@@ -276,7 +219,6 @@ class ReportController {
             return res.status(500).json({ message: "Something went wrong" });
         }
     }
-
 
     static async conversationTrande(req, res) {
         const { date } = req.query;

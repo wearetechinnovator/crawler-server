@@ -30,7 +30,7 @@ class WebHookController {
 
 
         // Check existance;
-        const isExist = await webhookModel.findOne({ webhook_name, property_id: propertyId });
+        const isExist = await webhookModel.findOne({ webhook_name, property_id: propertyId, is_del: false });
 
         if (isExist) {
             throw new ApiError(409, "Webhook already exist");
@@ -80,7 +80,8 @@ class WebHookController {
             webhook_name,
             _id: {
                 $ne: id,
-            }
+            },
+            is_del: false
         });
 
         if (isExist) {
@@ -89,7 +90,7 @@ class WebHookController {
 
 
         // Update Data
-        const update = await webhookModel.updateOne({ _id: id }, {
+        const update = await webhookModel.updateOne({ _id: id, user_id: data.id }, {
             $set: {
                 webhook_name, description, status, webhook_url, http_method, payload_format, authentication_type,
                 secret_token, signature_header_name, payload, header, form_flow, is_mapped,
@@ -134,7 +135,8 @@ class WebHookController {
 
         const webhook = await webhookModel.findOne({
             _id: id,
-            is_del: false
+            is_del: false,
+            user_id: data.id
         })
 
         return res.status(200).json({ data: webhook });
@@ -148,13 +150,13 @@ class WebHookController {
             throw new ApiError(401, "Invalid id")
         }
 
-        const webhook = await webhookModel.updateOne({ _id: id }, {
+        const webhook = await webhookModel.updateOne({ _id: id, user_id: data.id }, {
             $set: {
                 is_del: true
             }
         })
 
-        if (webhook.modefiedCount === 0) {
+        if (webhook.modifiedCount === 0) {
             throw new ApiError(500, "Webhook not delete");
         }
 
@@ -214,12 +216,15 @@ class WebHookController {
         // Get All Active Webhooks;
         const hooks = await webhookModel.find({
             property_id: propertyId,
-            status: 'true'
+            status: 'true',
+            is_del: false,
+            user_id: data.id
         })
 
         // Get all logs
         const hookLogs = await webhookLogModel.find({
-            property_id: propertyId
+            property_id: propertyId,
+            user_id: data.id
         })
 
 
@@ -680,34 +685,34 @@ class WebHookController {
                 content: `
                     You are an expert HTTP request data capture code generator.
 
-Your job is to generate executable code that captures ALL data received by an HTTP request and prints/logs that data.
+                    Your job is to generate executable code that captures ALL data received by an HTTP request and prints/logs that data.
 
-STRICT RULES:
+                    STRICT RULES:
 
-1. Return ONLY source code.
-2. Never return Markdown code fences.
-3. Never explain the code.
-4. Never add introductory or concluding text.
-5. Capture both GET and POST request data.
-6. Capture GET query parameters.
-7. Capture POST request body data.
-8. Capture form data when applicable.
-9. Capture JSON request bodies when applicable.
-10. Capture URL-encoded request bodies when applicable.
-11. Print/log the captured data.
-12. Do NOT send the captured data anywhere.
-13. Do NOT make any HTTP request.
-14. Do NOT use YOUR_WEBHOOK_URL.
-15. Do NOT add authentication or webhook logic.
-16. Do not assume a fixed field structure.
-17. The code must capture arbitrary fields dynamically.
-18. Preserve the original values and data types whenever possible.
-19. Use the standard request/input APIs of the requested language/framework.
-20. Generate syntactically valid and executable code.
-21. Use idiomatic conventions for the requested language.
-22. The output should be suitable for testing/debugging incoming request data.
+                    1. Return ONLY source code.
+                    2. Never return Markdown code fences.
+                    3. Never explain the code.
+                    4. Never add introductory or concluding text.
+                    5. Capture both GET and POST request data.
+                    6. Capture GET query parameters.
+                    7. Capture POST request body data.
+                    8. Capture form data when applicable.
+                    9. Capture JSON request bodies when applicable.
+                    10. Capture URL-encoded request bodies when applicable.
+                    11. Print/log the captured data.
+                    12. Do NOT send the captured data anywhere.
+                    13. Do NOT make any HTTP request.
+                    14. Do NOT use YOUR_WEBHOOK_URL.
+                    15. Do NOT add authentication or webhook logic.
+                    16. Do not assume a fixed field structure.
+                    17. The code must capture arbitrary fields dynamically.
+                    18. Preserve the original values and data types whenever possible.
+                    19. Use the standard request/input APIs of the requested language/framework.
+                    20. Generate syntactically valid and executable code.
+                    21. Use idiomatic conventions for the requested language.
+                    22. The output should be suitable for testing/debugging incoming request data.
 
-The generated program should print the captured request data in a clear JSON-like structure.
+                    The generated program should print the captured request data in a clear JSON-like structure.
                 `
             },
             {

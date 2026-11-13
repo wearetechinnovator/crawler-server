@@ -149,7 +149,7 @@ const worker = new Worker("crawler", async (job) => {
         });
 
 
-        if (["pdf", "txt", "manual", "excel"].includes(type)) {
+        if (["pdf", "txt", "manual", "excel"].includes(data.type)) {
             await deleteFile(data.filePath)
         }
 
