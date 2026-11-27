@@ -137,7 +137,6 @@ class KnowledgeSourceController {
             _id: id, user_id: data.id
         });
 
-        console.log(knowledgeSource);
 
         if (!knowledgeSource) {
             throw new ApiError(404, "knowledgeSource not found");

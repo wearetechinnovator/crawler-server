@@ -112,7 +112,6 @@ class WebHookController {
         const { propertyId } = req.body;
         const data = req.data; // from auth middleware;
 
-
         const filterData = {
             user_id: data.id,
             is_del: false

@@ -37,7 +37,6 @@ const toPublicHookForm = (hook) => hook ? ({
 
 
 class WebServiceController {
-    //#region ===Crawl Code===
     static async crawl(req, res) {
         let {
             propertyId, maxPages,
@@ -165,7 +164,6 @@ class WebServiceController {
 
     }
 
-    //#region ===Query Code===
     static async query(req, res) {
         const { query, history, propertyId, chatId, speak = false } = req.body;
         const data = req.data; // from auth middleware
@@ -186,7 +184,7 @@ class WebServiceController {
         const userData = await userModel.findOne({ _id: data.id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
-        const historyWithoutForm = JSON.parse(history).filter((h) => h.type !== 'form') || []
+        const historyWithoutForm = JSON.parse(history)?.filter((h) => h.type !== 'form') || []
 
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
@@ -300,7 +298,7 @@ class WebServiceController {
 
     }
 
-    //#region ==Bot Query Code==
+
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
@@ -440,7 +438,7 @@ class WebServiceController {
         }
     }
 
-    // #region ===Conversation==
+
     static async getConversation(req, res) {
         const { propertyId } = req.params;
         const {

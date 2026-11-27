@@ -1,0 +1,199 @@
+const agentModel = require("../models/agents.model");
+const ApiError = require("../utils/ApiError");
+const bcrypt = require("bcryptjs");
+
+
+
+class AgentController {
+    static async addAgent(req, res) {
+        const { propertyId, name, email, phone, password, address } = req.body;
+        const data = req.data; // from auth middleware
+
+        if ([propertyId, name, email, phone, password].some(f => !f || f === '')) {
+            throw new ApiError(400, "required fields are empty");
+        }
+
+        // is exists;
+        const isExist = await agentModel.findOne({ email });
+        if (isExist) {
+            throw new ApiError(409, "This agent already exist.");
+        }
+
+        // hash password;
+        const hashSalt = bcrypt.genSaltSync(5);
+        const hashPass = bcrypt.hashSync(password, hashSalt);
+
+        // insert data;
+        const insert = await agentModel.create({
+            user_id: data.id,
+            property_id: propertyId,
+            password: hashPass,
+            name, email, phone, address
+        })
+
+        if (!insert) {
+            throw new ApiError(500, "Agent not created, something went wrong!");
+        }
+
+        return res.status(200).json({ data: insert, msg: 'Agent create successfully' });
+
+    }
+
+    static async getAgent(req, res) {
+        const id = req.params.id;
+        const data = req.data; // from auth middleware;
+
+        const agent = await agentModel.findOne({
+            _id: id,
+            user_id: data.id
+        }).select("-password");
+
+        if (!agent) {
+            throw new ApiError(404, "Agent not found");
+        }
+
+        return res.status(200).json({
+            msg: "Agent fetched successfully",
+            data: agent
+        });
+    }
+
+    static async getAllAgent(req, res) {
+        const { propertyId } = req.query;
+
+        if (!propertyId) {
+            throw new ApiError(401, "Required fields are empty")
+        }
+
+        const page = req.query?.page || 1;
+        const limit = req.query?.limit || 10;
+        const skip = (Number(page) - 1) * Number(limit);
+
+        const data = req.data; // from auth middleware;
+
+        const agentData = await agentModel.find({ user_id: data.id, property_id: propertyId })
+            .sort({ _id: -1 })
+
+
+        return res.status(200).json({ data: agentData });
+    }
+
+    static async updateAgent(req, res) {
+        const { id, propertyId, name, email, phone, password, address } = req.body;
+        const data = req.data; // from auth middleware
+
+        if ([id, propertyId, name, email, phone, password].some(f => !f || f === '')) {
+            throw new ApiError(400, "required fields are empty");
+        }
+
+        // is exists;
+        const isExist = await agentModel.findOne({
+            email,
+            _id: {
+                $ne: id,
+            },
+        });
+        if (isExist) {
+            throw new ApiError(409, "This agent already exist.");
+        }
+
+        const update = await agentModel.updateOne({ _id: id }, {
+            $set: {
+                name, email, phone, address
+            }
+        })
+
+        if (update.modifiedCount === 0) {
+            throw new ApiError(500, "Data not update yet, Something went wrong!");
+        }
+
+        return res.status(200).json({
+            msg: 'Agent update successfully',
+            data: { name, email, phone, address }
+        })
+
+    }
+
+    static async removeAgent(req, res) {
+        const id = req.params.id;
+        const data = req.data; // from auth middleware;
+
+        // remove
+        const remove = await agentModel.deleteOne({
+            user_id: data.id,
+            _id: id
+        })
+
+        if (!remove) {
+            throw new ApiError(500, "Agent not delete yet, Something went wrong!")
+        }
+
+        return res.status(200).json({ msg: 'Agent delete successfully' })
+    }
+
+    static async changePassword(req, res) {
+        const { current_password, new_password, id } = req.body;
+        const data = req.data; // from auth middleware;
+
+        if ([current_password, new_password, id].some(f => !f || f === '')) {
+            throw new ApiError(400, "required fields are empty");
+        }
+
+        const agentData = await agentModel.findOne({ _id: id });
+
+        if (!agentData) {
+            throw new ApiError(404, "agent not found");
+        }
+
+        const isMatch = await bcrypt.compare(current_password, agentData.password);
+        if (!isMatch) {
+            throw new ApiError(400, "Current password is incorrect");
+        }
+
+        // hashing new password
+        const salt = await bcrypt.genSalt(10);
+        const hashedPassword = await bcrypt.hash(new_password, salt);
+
+
+        const updateUser = await agentModel.updateOne({ user_id: data.id, _id: id }, {
+            $set: {
+                password: hashedPassword
+            }
+        })
+
+        if (updateUser.modifiedCount === 0) {
+            throw new ApiError(500, "Password change failed");
+        }
+
+        return res.status(200).json({
+            msg: "Password changed successfully"
+        });
+    }
+
+    static async login(req, res) {
+        const { email, password } = req.body;
+
+        if (!email || !password) {
+            throw new ApiError(400, "email and password are required");
+        }
+
+        const agent = await agentModel.findOne({ email });
+        if (!agent) {
+            throw new ApiError(404, "Invalid email or password");
+        }
+
+        const isMatch = await bcrypt.compare(password, agent.password);
+        if (!isMatch) {
+            throw new ApiError(400, "Invalid phone or password");
+        }
+
+        const token = jwt.sign({ id: agent._id }, process.env.JWT_SECRET);
+
+        return res.status(200).json({
+            msg: "Login successful",
+            data: { token }
+        });
+    }
+}
+
+module.exports = AgentController;
