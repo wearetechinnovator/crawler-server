@@ -71,18 +71,19 @@ class AgentController {
 
         const data = req.data; // from auth middleware;
 
-        const agentData = await agentModel.find({ user_id: data.id, property_id: propertyId })
-            .sort({ _id: -1 })
+        const agentData = await agentModel.find({
+            user_id: data.id, property_id: propertyId
+        }).sort({ _id: -1 })
 
 
         return res.status(200).json({ data: agentData });
     }
 
     static async updateAgent(req, res) {
-        const { id, propertyId, name, email, phone, password, address } = req.body;
+        const { id, propertyId, name, email, phone, address, status } = req.body;
         const data = req.data; // from auth middleware
 
-        if ([id, propertyId, name, email, phone, password].some(f => !f || f === '')) {
+        if ([id, propertyId, name, email, phone].some(f => !f || f === '')) {
             throw new ApiError(400, "required fields are empty");
         }
 
@@ -99,7 +100,8 @@ class AgentController {
 
         const update = await agentModel.updateOne({ _id: id }, {
             $set: {
-                name, email, phone, address
+                name, email, phone, address,
+                status: status === "true"
             }
         })
 
@@ -109,7 +111,10 @@ class AgentController {
 
         return res.status(200).json({
             msg: 'Agent update successfully',
-            data: { name, email, phone, address }
+            data: {
+                name, email, phone, address,
+                _id: id, status: status === "true"
+            }
         })
 
     }
