@@ -1,6 +1,7 @@
 const agentModel = require("../models/agents.model");
 const ApiError = require("../utils/ApiError");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 
 
 
