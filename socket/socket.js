@@ -11,8 +11,6 @@ const initializeSocket = (server) => {
 
 
     io.on("connection", (socket) => {
-        // console.log("Client connected:", socket.id);
-
         socket.on("join_crawl", ({ propertyId }) => {
             socket.join(`crawl:${propertyId}`);
         });
@@ -21,6 +19,9 @@ const initializeSocket = (server) => {
             socket.join(`property:${propertyId}`);
         });
 
+        socket.on("agent_join", (agentId)=>{
+            socket.join(`agent:${agentId}`);
+        })
 
         socket.on("disconnect", () => {
             console.log("Client disconnected:", socket.id);

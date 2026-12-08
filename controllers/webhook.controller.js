@@ -646,11 +646,10 @@ class WebHookController {
                 return res.status(502).json({ err: "Webhook delivery failed" });
             }
 
-
             return res.status(200).json({ msg: "Webhook submitted successfully" });
 
         } catch (err) {
-            console.error("Webhook submission failed:", err.message);
+            console.error("Webhook submission failed:");
             if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
                 return res.status(504).json({ err: "Request timed out" });
             }

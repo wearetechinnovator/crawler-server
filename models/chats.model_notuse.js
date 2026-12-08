@@ -10,7 +10,7 @@ const chatSchema = new mongoose.Schema({
         {
             role: {
                 type: String,
-                enum: ["user", "bot"]
+                enum: ["user", "bot", "agent"]
             },
             content: String,
             createdAt: {

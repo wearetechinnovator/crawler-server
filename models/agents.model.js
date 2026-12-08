@@ -16,6 +16,11 @@ const agentSchema = new mongoose.Schema({
     phone: String,
     password: String,
     address: String,
+    agent_status: {
+        type: String, 
+        enum: ['online', 'offline'],
+        default: 'online'
+    },
     status: {
         type: Boolean,
         default: true // `active` or `inactive`

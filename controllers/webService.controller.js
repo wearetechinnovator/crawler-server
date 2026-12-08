@@ -26,7 +26,7 @@ const { saveFile } = require("../utils/saveFile");
 const Constant = require("../utils/Constant");
 const generatePrompt = require("../utils/generatePrompt");
 const { getGroqKey, updateGroqKey } = require("../utils/getQroqKey");
-const {getSpeach, getSpeach2, getSpeach3, getSpeach4} = require("../service/textToSpeach");
+const { getSpeach, getSpeach2, getSpeach3, getSpeach4 } = require("../service/textToSpeach");
 
 
 const toPublicHookForm = (hook) => hook ? ({
@@ -164,6 +164,7 @@ class WebServiceController {
 
     }
 
+    // For dashboard chatbot
     static async query(req, res) {
         const { query, history, propertyId, chatId, speak = false } = req.body;
         const data = req.data; // from auth middleware
@@ -207,102 +208,89 @@ class WebServiceController {
 
         const context = results.map((doc) => doc.pageContent).join("\n\n");
 
-        while (true) {
-            try {
-                // Get Dynamic Tools
-                const toolsArr = await generateTools({ propertyId: propertyId, req, res });
+        try {
+            // Get Dynamic Tools
+            const toolsArr = await generateTools({ propertyId: propertyId, chatId });
 
-                const llm = new ChatGroq({
-                    model: "openai/gpt-oss-20b",
-                    apiKey: groqKey,
-                });
+            const llm = new ChatGroq({
+                model: "openai/gpt-oss-20b",
+                apiKey: groqKey,
+            });
 
-                const agent = createAgent({
-                    model: llm,
-                    tools: [...toolsArr]
-                })
+            const agent = createAgent({
+                model: llm,
+                tools: [...toolsArr]
+            })
 
-                const systemPrompt = await generatePrompt(propertyId);
+            const systemPrompt = await generatePrompt(propertyId);
 
-                const response = await agent.invoke({
-                    messages: [
-                        {
-                            role: "system",
-                            content: ` ${systemPrompt}
+            const response = await agent.invoke({
+                messages: [
+                    {
+                        role: "system",
+                        content: ` ${systemPrompt}
 
                             Previous Chat History:
                             ${historyWithoutForm || ''}
 
                             Context:
                             ${context}`
-                        },
-                        {
-                            role: "user",
-                            content: query
-                        }
-                    ]
-                });
+                    },
+                    {
+                        role: "user",
+                        content: query
+                    }
+                ]
+            });
 
-                const finalMessage = response.messages[response.messages.length - 1];
+            const finalMessage = response.messages[response.messages.length - 1];
 
-                const botReply = finalMessage.content;
-                const hookData = tempCache.get(propertyId);
+            const botReply = finalMessage.content;
+            const hookData = tempCache.get(`${propertyId}:${chatId}`);
 
-                // Save Conversation
-                eventEmitter.emit("save-conversation", {
-                    userId: data.id,
-                    propertyId,
-                    query,
-                    botReply,
-                    ip_address: ip,
-                    chat_id: chatId
-                })
+            eventEmitter.emit("save-conversation", {
+                userId: data.id,
+                propertyId,
+                query,
+                botReply,
+                ip_address: ip,
+                chat_id: chatId
+            })
 
-                tempCache.delete(propertyId); // Clear cache;
+            tempCache.delete(`${propertyId}:${chatId}`); // Clear cache;
 
-                let speach = null;
+            let speach = null;
 
-                // if(speak){
-                //     speach = await getSpeach3(botReply);
-                // }
+            // if(speak){
+            //     speach = await getSpeach3(botReply);
+            // }
 
+            return res.status(200).json({
+                msg: "Query executed successfully",
+                data: botReply,
+                hook: toPublicHookForm(hookData),
+                type: hookData ? "form" : "msg",
+                speach: speach?.toString("base64") || null,
+                chat_with: 'bot'
+            });
+
+        } catch (err) {
+            console.log(err);
+            if (err?.status === 400) {
                 return res.status(200).json({
                     msg: "Query executed successfully",
-                    data: botReply,
-                    hook: toPublicHookForm(hookData),
-                    type: hookData ? "form" : "msg",
-                    speach: speach?.toString("base64") || null
+                    data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
+                    hook: null,
+                    type: "msg"
                 });
-
-            } catch (err) {
-                console.log(err);
-                if (err?.status === 429) {
-                    // await updateGroqKey(groqKey);
-                    // groqKey = await getGroqKey();
-
-                    // continue;
-                }
-
-                else if (err?.status === 400) {
-                    return res.status(200).json({
-                        msg: "Query executed successfully",
-                        data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
-                        hook: null,
-                        type: "msg"
-                    });
-                }
-
-                break;
             }
         }
-
     }
 
-
+    // For public widget (chatbot)
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
-        // let groqKey = await getGroqKey();
         let groqKey = process.env.GROQ_API_KEY
 
         if (!query) {
@@ -355,85 +343,77 @@ class WebServiceController {
 
         const context = results.map((doc) => doc.pageContent).join("\n\n");
 
-        while (true) {
-            try {
-                // Get Dynamic Tools
-                const toolsArr = await generateTools({ propertyId: propertyId, req, res });
+        try {
+            // Get Dynamic Tools
+            const toolsArr = await generateTools({ propertyId: propertyId });
 
-                const llm = new ChatGroq({
-                    model: "openai/gpt-oss-20b",
-                    apiKey: groqKey,
-                });
+            const llm = new ChatGroq({
+                model: "openai/gpt-oss-20b",
+                apiKey: groqKey,
+            });
 
-                const agent = createAgent({
-                    model: llm,
-                    tools: [...toolsArr]
-                })
+            const agent = createAgent({
+                model: llm,
+                tools: [...toolsArr]
+            })
 
-                const systemPrompt = await generatePrompt(propertyId);
+            const systemPrompt = await generatePrompt(propertyId);
 
-                const response = await agent.invoke({
-                    messages: [
-                        {
-                            role: "system",
-                            content: ` ${systemPrompt}
+            const response = await agent.invoke({
+                messages: [
+                    {
+                        role: "system",
+                        content: ` ${systemPrompt}
 
                             Previous Chat History:
                             ${historyWithoutForm || ''}
 
                             Context:
                             ${context}`
-                        },
-                        {
-                            role: "user",
-                            content: query
-                        }
-                    ]
-                });
+                    },
+                    {
+                        role: "user",
+                        content: query
+                    }
+                ]
+            });
 
-                const finalMessage = response.messages[response.messages.length - 1];
+            const finalMessage = response.messages[response.messages.length - 1];
 
-                const botReply = finalMessage.content;
-                const hookData = tempCache.get(propertyId);
+            const botReply = finalMessage.content;
+            const hookData = tempCache.get(`${propertyId}:${chatId}`);
 
-                eventEmitter.emit("save-conversation", {
-                    userId: userData._id,
-                    propertyId,
-                    query,
-                    botReply,
-                    ip_address: ip,
-                    chat_id: chatId
-                })
+            eventEmitter.emit("save-conversation", {
+                userId: userData._id,
+                propertyId,
+                query,
+                botReply,
+                ip_address: ip,
+                chat_id: chatId
+            })
 
-                tempCache.delete(propertyId); // Clear cache;
+            tempCache.delete(`${propertyId}:${chatId}`); // Clear cache;
 
+            return res.status(200).json({
+                msg: "Query executed successfully",
+                data: botReply,
+                hook: toPublicHookForm(hookData),
+                type: hookData ? "form" : "msg"
+            });
+
+        } catch (err) {
+            console.log(err);
+            if (err?.status === 429) {
+                return res.status(429).json({ err: "Rate Limit Exceeded, Please wait some time" })
+            }
+
+            else if (err?.status === 400) {
                 return res.status(200).json({
                     msg: "Query executed successfully",
-                    data: botReply,
-                    hook: toPublicHookForm(hookData),
-                    type: hookData ? "form" : "msg"
+                    data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
+                    hook: null,
+                    type: "msg"
                 });
-
-            } catch (err) {
-                console.log(err);
-                if (err?.status === 429) {
-                    // await updateGroqKey(groqKey);
-                    // groqKey = await getGroqKey();
-
-                    // continue;
-                    return res.status(429).json({err: "Rate Limit Exceeded, Please wait some time"})
-                }
-
-                else if (err?.status === 400) {
-                    return res.status(200).json({
-                        msg: "Query executed successfully",
-                        data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
-                        hook: null,
-                        type: "msg"
-                    });
-                }
-
-                break;
             }
         }
     }

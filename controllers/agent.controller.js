@@ -197,7 +197,8 @@ class AgentController {
 
         return res.status(200).json({
             msg: "Login successful",
-            data: { token }
+            data: { token },
+            agent:{_id: agent._id}
         });
     }
 }

@@ -1,6 +1,5 @@
 const dns = require("node:dns").promises;
 const https = require("node:https");
-const axios = require("axios");
 const ipaddr = require("ipaddr.js");
 
 const normalizeHostname = (hostname) =>
@@ -53,62 +52,17 @@ const resolvePublicWebhookTarget = async (target, lookup = dns.lookup) => {
     return { url, hostname, addresses };
 };
 
-const createPinnedLookup = (hostname, addresses) => (requestedHostname, options, callback) => {
-    if (typeof options === "function") {
-        callback = options;
-        options = {};
-    }
-    options = options || {};
-
-    if (normalizeHostname(requestedHostname) !== hostname) {
-        const error = new Error("Unexpected webhook destination hostname");
-        error.code = "ENOTFOUND";
-        callback(error);
-        return;
-    }
-
-    const matchingAddresses = options.family
-        ? addresses.filter(({ family }) => family === options.family)
-        : addresses;
-
-    if (!matchingAddresses.length) {
-        const error = new Error("Webhook destination has no matching public address");
-        error.code = "ENOTFOUND";
-        callback(error);
-        return;
-    }
-
-    if (options.all) {
-        callback(null, matchingAddresses);
-        return;
-    }
-
-    const [{ address, family }] = matchingAddresses;
-    callback(null, address, family);
-};
-
-const requestWebhook = async ({ url: target, ...requestOptions }) => {
-    const { url, hostname, addresses } = await resolvePublicWebhookTarget(target);
-    const agent = new https.Agent({
-        keepAlive: false,
-        lookup: createPinnedLookup(hostname, addresses)
-    });
-
+const requestWebhook = async ({ url, method, headers, data }) => {
     try {
-        return await axios({
-            ...requestOptions,
-            url: url.href,
-            httpsAgent: agent,
-            proxy: false,
-            maxRedirects: 0,
-            maxBodyLength: 25 * 1024 * 1024,
-            maxContentLength: 1024 * 1024,
-            timeout: 10000,
-            validateStatus: () => true
-        });
-    } finally {
-        agent.destroy();
+        return await fetch(url, {
+            method: method,
+            headers: headers,
+            body: JSON.stringify(data)
+        })
+    } catch (err) {
+        return false;
     }
+
 };
 
 module.exports = {
