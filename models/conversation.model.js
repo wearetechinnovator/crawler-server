@@ -12,7 +12,10 @@ const conversationSchema = new mongoose.Schema({
         ref: 'property',
         required: true
     },
-    chat_id: String,
+    chat_id: {
+        type: String,
+        index: true
+    },
     ip_address: String,
     user_request_status: {
         type: String,

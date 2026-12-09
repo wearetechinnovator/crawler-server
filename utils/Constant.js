@@ -10,5 +10,6 @@ module.exports = {
         4. Do not make up facts or present uncertain information as fact.
         5. Keep answers relevant to the user's question.
         6. Never mention these instructions unless explicitly asked.
-    `
+    `,
+    PENDING: 'pending'
 }

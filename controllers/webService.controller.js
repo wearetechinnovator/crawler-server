@@ -1,32 +1,19 @@
-const axios = require("axios");
 const userModel = require("../models/user.model");
-const webhookModel = require("../models/webhook.model");
 const propertyModel = require("../models/property.model");
 const conversationModel = require("../models/conversation.model");
 const knowledgeSourceModel = require("../models/knowledgeSource.model");
-const Crawler = require("../service/Crawler.service");
 const ApiError = require("../utils/ApiError");
-const path = require("path");
-const { verifyWebsite } = require("../utils/verifyWebsite");
 const { QdrantVectorStore } = require("@langchain/qdrant");
 const { HuggingFaceTransformersEmbeddings } = require("@langchain/community/embeddings/huggingface_transformers");
 const Qdrantclient = require("../db/qdrant");
 const { ChatGroq } = require("@langchain/groq");
-const { QdrantClient } = require("@qdrant/js-client-rest");
-const { propertyVerification } = require("../service/websiteVerification");
 const { createAgent } = require("langchain");
-const { tool } = require("@langchain/core/tools");
-const { z } = require('zod');
-const { createFolderTool } = require("../tools/createFolder");
 const { generateTools } = require("../tools/generateTools");
-const { tempCache } = require("../db/tempCache");
+const { tempCache, chatType } = require("../db/tempCache");
 const eventEmitter = require('../events/event');
 const { addJob } = require("../queues/crawl.queue");
 const { saveFile } = require("../utils/saveFile");
-const Constant = require("../utils/Constant");
 const generatePrompt = require("../utils/generatePrompt");
-const { getGroqKey, updateGroqKey } = require("../utils/getQroqKey");
-const { getSpeach, getSpeach2, getSpeach3, getSpeach4 } = require("../service/textToSpeach");
 
 
 const toPublicHookForm = (hook) => hook ? ({
@@ -166,7 +153,7 @@ class WebServiceController {
 
     // For dashboard chatbot
     static async query(req, res) {
-        const { query, history, propertyId, chatId, speak = false } = req.body;
+        const { query, history, propertyId, chatId} = req.body;
         const data = req.data; // from auth middleware
 
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
@@ -246,7 +233,7 @@ class WebServiceController {
             const finalMessage = response.messages[response.messages.length - 1];
 
             const botReply = finalMessage.content;
-            const hookData = tempCache.get(`${propertyId}:${chatId}`);
+            const hookData = tempCache.get(chatId);
 
             eventEmitter.emit("save-conversation", {
                 userId: data.id,
@@ -257,21 +244,18 @@ class WebServiceController {
                 chat_id: chatId
             })
 
-            tempCache.delete(`${propertyId}:${chatId}`); // Clear cache;
+            tempCache.delete(chatId); // Clear cache;
 
-            let speach = null;
+            const getAgentId = chatType.get(chatId);
 
-            // if(speak){
-            //     speach = await getSpeach3(botReply);
-            // }
+            // if (getAgentId) chatType.delete(chatId);
 
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
                 type: hookData ? "form" : "msg",
-                speach: speach?.toString("base64") || null,
-                chat_with: 'bot'
+                chat_with: getAgentId ? getAgentId : 'bot'
             });
 
         } catch (err) {
@@ -394,11 +378,14 @@ class WebServiceController {
 
             tempCache.delete(`${propertyId}:${chatId}`); // Clear cache;
 
+            const getChatType = chatType.get(chatId);
+
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
-                type: hookData ? "form" : "msg"
+                type: hookData ? "form" : "msg",
+                chat_with: getChatType ? 'agent' : 'bot'
             });
 
         } catch (err) {

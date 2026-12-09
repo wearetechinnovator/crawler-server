@@ -1,9 +1,10 @@
 const { z } = require("zod");
 const { tool } = require("@langchain/core/tools");
 const webhookModel = require("../models/webhook.model");
-const { tempCache } = require("../db/tempCache");
+const { tempCache, chatType } = require("../db/tempCache");
 const conversationModel = require("../models/conversation.model");
 const agentModel = require("../models/agents.model");
+const { getIO } = require("../socket/socket");
 
 
 
@@ -13,6 +14,7 @@ const generateTools = async ({ propertyId, chatId }) => {
         is_del: false,
         status: "true"
     });
+    const io = getIO();
 
 
     // Generate dynamic webhook tools
@@ -21,7 +23,7 @@ const generateTools = async ({ propertyId, chatId }) => {
 
         return tool(
             async (input) => {
-                tempCache.set(`${propertyId}:${chatId}`,  hook);
+                tempCache.set(chatId, hook);
                 return "Form generation initiated. Ask the user to fill out the form.";
             },
             {
@@ -36,17 +38,6 @@ const generateTools = async ({ propertyId, chatId }) => {
     // Human agent connection tool
     const agentTool = tool(
         async () => {
-            // io.to(socketId).emit("connect_human_agent", {
-            //     message: "Connecting you with a human agent..."
-            // });
-
-            // Update conversation table;
-            // await conversationModel.updateOne({ chat_id: chatId }, {
-            //     $set: {
-            //        user_request_time: new Date
-            //     }
-            // })
-
             // First check human agent available or not and online;
             const getAgent = await agentModel.find({
                 property_id: propertyId,
@@ -57,6 +48,25 @@ const generateTools = async ({ propertyId, chatId }) => {
             if (getAgent.length === 0) {
                 return "There are no human agent currently available!";
             }
+
+            let minAgentId = null;
+            let minCustomerCount = Infinity;
+
+            getAgent.forEach((a) => {
+                const agentRoom = `agent:${a._id}`;
+                const members = io.sockets.adapter.rooms.get(agentRoom);
+
+                const customerCount = members
+                    ? Math.max(0, members.size - 1)
+                    : 0;
+
+                if (customerCount < minCustomerCount) {
+                    minCustomerCount = customerCount;
+                    minAgentId = a._id;
+                }
+            });
+
+            chatType.set(chatId, minAgentId);
 
             return "Human agent connection request has been initiated.";
         },

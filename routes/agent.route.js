@@ -1,7 +1,21 @@
 const router = require("express").Router();
 const AgentController = require("../controllers/agent.controller");
 const authMiddleware = require("../middlewares/auth.middleware");
+const agentAuthMiddleware = require("../middlewares/agentAuth.middleware");
 
+
+
+router
+    .route("/login")
+    .post(AgentController.login);
+
+router
+    .route("/change-password")
+    .post(AgentController.changePassword);
+
+router
+    .route("/queue-chat")
+    .get(agentAuthMiddleware, AgentController.getAgentQueueChats);
 
 router
     .route('/')
@@ -13,14 +27,6 @@ router
     .route("/:id")
     .get(authMiddleware, AgentController.getAgent)
     .delete(authMiddleware, AgentController.removeAgent);
-
-router
-    .route("/login")
-    .post(AgentController.login);
-
-router
-    .route("/change-password")
-    .post(AgentController.changePassword);
 
 
 

@@ -1,10 +1,12 @@
 const { Server } = require("socket.io");
+const { handleCustomerJoin } = require("./handleCustomerJoin");
+
 let io;
 
 const initializeSocket = (server) => {
     io = new Server(server, {
         cors: {
-            origin: "*",
+            origin: process.env.SOCKET_CORS_ORIGIN,
             methods: ["GET", "POST"]
         }
     });
@@ -19,12 +21,20 @@ const initializeSocket = (server) => {
             socket.join(`property:${propertyId}`);
         });
 
-        socket.on("agent_join", (agentId)=>{
+        socket.on("agent_join", (agentId) => {
             socket.join(`agent:${agentId}`);
         })
 
+        socket.on("customer_join", async (data) => {
+            handleCustomerJoin({data, socket, io});
+        })
+
+        socket.on("join_conversation", (conversationId) => {
+            socket.join(`conversation:${conversationId}`)
+        })
+
         socket.on("disconnect", () => {
-            console.log("Client disconnected:", socket.id);
+            
         });
     });
 

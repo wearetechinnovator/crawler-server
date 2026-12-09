@@ -1,3 +1,4 @@
+const agentChatQueueModel = require("../models/agentChatQueue.model");
 const agentModel = require("../models/agents.model");
 const ApiError = require("../utils/ApiError");
 const bcrypt = require("bcryptjs");
@@ -193,13 +194,24 @@ class AgentController {
             throw new ApiError(400, "Invalid phone or password");
         }
 
-        const token = jwt.sign({ id: agent._id }, process.env.JWT_SECRET);
+        const token = jwt.sign({ id: agent._id }, process.env.JWT_AGENT_SECRET);
 
         return res.status(200).json({
             msg: "Login successful",
             data: { token },
             agent:{_id: agent._id}
         });
+    }
+
+    static async getAgentQueueChats(req, res){
+        const agentId = req.agent.id;
+
+        const getQueueChat = await agentChatQueueModel.find({
+            agent_id: agentId,
+            status: 'pending'
+        })
+        
+        res.status(200).json({data: getQueueChat});
     }
 }
 
