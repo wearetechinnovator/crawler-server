@@ -16,6 +16,11 @@ const agentSchema = new mongoose.Schema({
     phone: String,
     password: String,
     address: String,
+    current_handle_chat_id: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'agent_chat_queue',
+        default: null
+    },
     agent_status: {
         type: String, 
         enum: ['online', 'offline'],
@@ -23,7 +28,7 @@ const agentSchema = new mongoose.Schema({
     },
     status: {
         type: Boolean,
-        default: true // `active` or `inactive`
+        default: true // `active` or `inactive`,base of this agent access the portal
     }
 },{timestamps: true})
 

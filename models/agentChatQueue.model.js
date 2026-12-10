@@ -20,7 +20,7 @@ const agentChatQueueSchema = new mongoose.Schema({
     last_msg: String,
     status: {
         type: String,
-        enum: ['pending', 'reject', 'resolve'],
+        enum: ['pending', 'ongoing', 'resolve'],
         default: 'pending'
     }
 }, { timestamps: true });

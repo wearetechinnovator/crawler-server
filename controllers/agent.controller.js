@@ -1,12 +1,15 @@
+const { default: mongoose } = require("mongoose");
 const agentChatQueueModel = require("../models/agentChatQueue.model");
 const agentModel = require("../models/agents.model");
 const ApiError = require("../utils/ApiError");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const conversationModel = require("../models/conversation.model");
 
 
 
 class AgentController {
+    // For admin use
     static async addAgent(req, res) {
         const { propertyId, name, email, phone, password, address } = req.body;
         const data = req.data; // from auth middleware
@@ -177,6 +180,7 @@ class AgentController {
         });
     }
 
+    // For agent use
     static async login(req, res) {
         const { email, password } = req.body;
 
@@ -199,19 +203,93 @@ class AgentController {
         return res.status(200).json({
             msg: "Login successful",
             data: { token },
-            agent:{_id: agent._id}
+            agent: { _id: agent._id }
         });
     }
 
-    static async getAgentQueueChats(req, res){
+    static async getAgentQueueChats(req, res) {
         const agentId = req.agent.id;
 
         const getQueueChat = await agentChatQueueModel.find({
             agent_id: agentId,
             status: 'pending'
         })
-        
-        res.status(200).json({data: getQueueChat});
+
+        res.status(200).json({ data: getQueueChat });
+    }
+
+    static async joinCustomerChat(req, res) {
+        const { chat_queue_id } = req.body;
+        const agentId = req.agent.id;
+
+        // First check this chat available or not
+        const checkChatQueue = await agentChatQueueModel.findOne({
+            _id: chat_queue_id, status: 'pending'
+        });
+        if (!checkChatQueue) {
+            throw new ApiError(400, "Chat not available");
+        }
+
+        // Update agent model
+        const updateAgent = await agentModel.updateOne({ _id: agentId }, {
+            $set: {
+                current_handle_chat_id: new mongoose.Types.ObjectId(chat_queue_id)
+            }
+        })
+
+        if (updateAgent.modifiedCount === 0) {
+            throw new ApiError(500, "Something went wrong, You can't join this chat");
+        }
+
+        // Get Previous chat with customer and bot;
+        const previousChat = await conversationModel.findOne(
+            { _id: checkChatQueue.conversation_id }, { messages: 1 }
+        );
+
+        // Update chat queue status
+        await agentChatQueueModel.updateOne({ _id: chat_queue_id }, {
+            $set: {
+                status: 'ongoing'
+            }
+        })
+
+        return res.status(200).json({
+            msg: 'Joined successfully',
+            prev_chat: previousChat.messages,
+            chat_id: checkChatQueue.chat_id
+        });
+    }
+
+    static async getAgentHandleChat(req, res) {
+        const agentId = req.agent.id;
+
+        // First check agent is exist or not;
+        const agentData = await agentModel.findOne({ _id: agentId, status: true })
+        if (!agentData) {
+            throw new ApiError(404, "Agent not found!");
+        }
+
+        // Check any ongoing chat available or not;
+        if (agentData.current_handle_chat_id === null || !agentData.current_handle_chat_id) {
+            return res.status(400).json({ data: null, msg: "No chat is currently ongoing" })
+        }
+
+        // Get Conversation id;
+        const agentChatQueue = await agentChatQueueModel.findOne({
+            _id: agentData.current_handle_chat_id
+        })
+
+        // Get Data
+         console.log(agentChatQueue)
+        const previousChat = await conversationModel.findOne(
+            { _id: agentChatQueue.conversation_id }, { messages: 1 }
+        );
+
+        return res.status(200).json({
+            prev_chat: previousChat.messages,
+            chat_id: previousChat.chat_id
+        })
+
     }
 }
 

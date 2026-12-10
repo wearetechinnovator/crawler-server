@@ -18,6 +18,14 @@ router
     .get(agentAuthMiddleware, AgentController.getAgentQueueChats);
 
 router
+    .route("/join-chat")
+    .post(agentAuthMiddleware, AgentController.joinCustomerChat);
+
+router
+    .route("/get-handle-chat")
+    .get(agentAuthMiddleware, AgentController.getAgentHandleChat);
+
+router
     .route('/')
     .post(authMiddleware, AgentController.addAgent)
     .get(authMiddleware, AgentController.getAllAgent)
