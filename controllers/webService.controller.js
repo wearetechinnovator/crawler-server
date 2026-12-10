@@ -158,8 +158,7 @@ class WebServiceController {
 
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
 
-        // let groqKey = await getGroqKey();
-        let groqKey = process.env.GROQ_API_KEY
+        let groqKey = process.env.GROQ_API_KEY;
 
         if (!query) {
             throw new ApiError(400, "Query is required.");
@@ -405,7 +404,6 @@ class WebServiceController {
         }
     }
 
-
     static async getConversation(req, res) {
         const { propertyId } = req.params;
         const {
@@ -447,7 +445,6 @@ class WebServiceController {
             totalPages
         })
     }
-
 }
 
 

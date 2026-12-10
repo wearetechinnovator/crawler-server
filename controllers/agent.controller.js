@@ -226,9 +226,23 @@ class AgentController {
         const checkChatQueue = await agentChatQueueModel.findOne({
             _id: chat_queue_id, status: 'pending'
         });
+
         if (!checkChatQueue) {
             throw new ApiError(400, "Chat not available");
         }
+
+
+        // Check agent alread handle a chat or not
+        // if Agent already a chat and not resolve this chat so can't join another chat
+        const getAgent = await agentModel.findOne({ _id: agentId });
+
+        if (getAgent.current_handle_chat_id) {
+            const getQueueChat = await agentChatQueueModel.findOne({ _id: getAgent.current_handle_chat_id });
+            if (getQueueChat.status === 'ongoing') {
+                throw new ApiError(500, "Your current chat is ongoing please resolve it.")
+            }
+        }
+
 
         // Update agent model
         const updateAgent = await agentModel.updateOne({ _id: agentId }, {
@@ -240,6 +254,7 @@ class AgentController {
         if (updateAgent.modifiedCount === 0) {
             throw new ApiError(500, "Something went wrong, You can't join this chat");
         }
+
 
         // Get Previous chat with customer and bot;
         const previousChat = await conversationModel.findOne(
@@ -280,16 +295,14 @@ class AgentController {
         })
 
         // Get Data
-         console.log(agentChatQueue)
         const previousChat = await conversationModel.findOne(
-            { _id: agentChatQueue.conversation_id }, { messages: 1 }
+            { _id: agentChatQueue.conversation_id }, { messages: 1, chat_id: 1 }
         );
 
         return res.status(200).json({
             prev_chat: previousChat.messages,
-            chat_id: previousChat.chat_id
+            chat_id: previousChat.chat_id,
         })
-
     }
 }
 

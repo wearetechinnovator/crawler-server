@@ -6,7 +6,7 @@ const { default: mongoose } = require("mongoose");
 const handleCustomerJoin = async ({ data, socket, io }) => {
     socket.join(`agent:${data.agentId}`);
 
-    if (!data) return;
+    if (Object.keys(data).length === 0) return;
 
     // Store data;
     const conversation = await conversationModel.findOne(
