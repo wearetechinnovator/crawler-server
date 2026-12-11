@@ -17,17 +17,6 @@ const conversationSchema = new mongoose.Schema({
         index: true
     },
     ip_address: String,
-    user_request_status: {
-        type: String,
-        enum: ['pending', 'requested', 'cancelled'],
-        default: 'pending'
-    },
-    user_request_time: Date,
-    agent_request_status: {
-        type: String,
-        enum: ["pending", "accepted", "rejected"],
-        default: "pending"
-    },
     messages: [
         {
             role: {

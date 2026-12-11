@@ -153,7 +153,7 @@ class WebServiceController {
 
     // For dashboard chatbot
     static async query(req, res) {
-        const { query, history, propertyId, chatId} = req.body;
+        const { query, history, propertyId, chatId } = req.body;
         const data = req.data; // from auth middleware
 
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;

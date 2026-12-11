@@ -5,6 +5,8 @@ const ApiError = require("../utils/ApiError");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const conversationModel = require("../models/conversation.model");
+const { getIO } = require("../socket/socket");
+const eventEmitter = require("../events/event");
 
 
 
@@ -303,6 +305,197 @@ class AgentController {
             prev_chat: previousChat.messages,
             chat_id: previousChat.chat_id,
         })
+    }
+
+    static async resolveCustomerChat(req, res) {
+        let { chat_id } = req.body;
+        const agentId = req.agent.id;
+
+        if (!chat_id) {
+            throw new ApiError(400, "Queue chat id is empty!");
+        }
+
+        // Check AgentchatQueue status;
+        const agentChatQueue = await agentChatQueueModel.findOne({ chat_id: chat_id });
+        if (!agentChatQueue) {
+            throw new ApiError(404, "Chat not found!");
+        }
+        if (agentChatQueue.status !== 'ongoing') {
+            throw new ApiError(500, "Only ongoing chat are resolve!");
+        }
+
+        // Change AgentchatQueue status;
+        const updateChatQueue = await agentChatQueueModel.updateOne({ chat_id: chat_id }, {
+            $set: {
+                status: 'resolve'
+            }
+        })
+
+        // Update agent
+        const updateAgent = await agentModel.updateOne({ _id: agentId }, {
+            $set: {
+                current_handle_chat_id: null
+            }
+        })
+
+        // Connect customer with bot
+
+
+        return res.status(200).json({ msg: `${agentChatQueue.chat_id} is successfully resolve` });
+    }
+
+    static async userChatSendToAgent(req, res) {
+        const { agentId, chatId, query, propertyId } = req.body;
+        const io = getIO();
+
+        if ([agentId, chatId, query].some(f => !f || f === "")) {
+            throw new ApiError(404, "Required fields are empty!");
+        }
+
+        /**
+         * Check valid chat id or not
+         *  - First check conversation model.
+         *  - Check agentChatQueue model.
+        */
+        const conversationData = await conversationModel.findOne({ chat_id: chatId });
+        if (!conversationData) {
+            throw new ApiError(404, "Invalid chat id, Conversation not found")
+        }
+
+        const agentChatQueueData = await agentChatQueueModel.findOne({ chat_id: chatId })
+        if (!agentChatQueueData) {
+            throw new ApiError(404, "Invalid chat id, Conversation not found");
+        } else if (agentChatQueueData.status === "pending") {
+            throw new ApiError(404, "Please wait sometime until agent join");
+        }
+
+
+        /**
+         * Check valid agent or not
+         *  - First check agent model.
+         *  - then check agent and chat are belong same property or not.
+        */
+        const agentData = await agentModel.findOne({ _id: agentId, status: true });
+        if (!agentData) {
+            throw new ApiError(404, "Invalid agent, Agent not found");
+        } else if (agentData.agent_status === "offline") {
+            throw new ApiError(500, "Please wait sometime, agent are offline now");
+        }
+
+        if (String(agentData.property_id) !== String(conversationData.property_id)) {
+            throw new ApiError(500, "Invalid property id, agent belong different property!");
+        }
+
+
+        // Save Conversation;
+        const saveConversation = await conversationModel.findOneAndUpdate(
+            {
+                property_id: propertyId,
+                chat_id: chatId
+            },
+            {
+                $push: {
+                    messages: {
+                        role: "user",
+                        content: query
+                    }
+                }
+            },
+            {
+                upsert: true,
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!saveConversation) {
+            throw new ApiError(500, "Conversation not send, something went wrong!");
+        }
+
+        const lastMessage = saveConversation.messages[saveConversation.messages.length - 1];
+
+        // Send updated conversation to agent
+        io.to(`agent:${String(agentId)}`).emit("customer:new_message", lastMessage);
+
+        return res.status(200).json({ msg: "Message send successfully" })
+    }
+
+    static async agetChatSendToUser(req, res) {
+        const { chatId, query } = req.body;
+        const agentId = req.agent.id;
+        const io = getIO();
+
+        if ([chatId, query].some(f => !f || f === "")) {
+            throw new ApiError(404, "Required fields are empty!");
+        }
+
+        /**
+         * Check valid chat id or not
+         *  - First check conversation model.
+         *  - Check agentChatQueue model.
+        */
+        const conversationData = await conversationModel.findOne({ chat_id: chatId });
+        if (!conversationData) {
+            throw new ApiError(404, "Invalid chat id, Conversation not found")
+        }
+
+        const agentChatQueueData = await agentChatQueueModel.findOne({ chat_id: chatId })
+        if (!agentChatQueueData) {
+            throw new ApiError(404, "Invalid chat id, Conversation not found");
+        } else if (agentChatQueueData.status === "pending") {
+            throw new ApiError(404, "Please wait sometime until agent join");
+        }
+
+
+        // Save Conversation;
+        const saveConversation = await conversationModel.findOneAndUpdate(
+            {
+                property_id:conversationData.property_id,
+                chat_id: chatId
+            },
+            {
+                $push: {
+                    messages: {
+                        role: "agent",
+                        content: query
+                    }
+                }
+            },
+            {
+                upsert: true,
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!saveConversation) {
+            throw new ApiError(500, "Conversation not send, something went wrong!");
+        }
+
+        const lastMessage = saveConversation.messages[saveConversation.messages.length - 1];
+
+        // Send updated conversation to agent
+        io.to(`agent:${String(agentId)}`).emit("agent:new_message", lastMessage);
+
+        return res.status(200).json({ msg: "Message send successfully", data:  lastMessage})
+    }
+
+    static async getSingleConversation(req, res) {
+        const { conversationId, chatId } = req.body;
+        console.log(req.body)
+
+        if (!conversationId && !chatId) {
+            throw new ApiError(400, "required fields are empty")
+        }
+
+        const conversationData = await conversationModel.findOne({
+            $or: [
+                { _id: conversationId },
+                { chat_id: chatId }
+            ]
+        })
+
+        return res.status(200).json({ data: conversationData })
     }
 }
 

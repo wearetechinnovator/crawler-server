@@ -22,11 +22,11 @@ const initializeSocket = (server) => {
         });
 
         socket.on("agent_join", (agentId) => {
-            socket.join(`agent:${agentId}`);
+            socket.join(`agent:${String(agentId)}`);
         })
 
         socket.on("customer_join", async (data) => {
-            handleCustomerJoin({data, socket, io});
+            handleCustomerJoin({ data, socket, io });
         })
 
         socket.on("join_conversation", (conversationId) => {
@@ -34,7 +34,7 @@ const initializeSocket = (server) => {
         })
 
         socket.on("disconnect", () => {
-            
+
         });
     });
 

@@ -22,8 +22,24 @@ router
     .post(agentAuthMiddleware, AgentController.joinCustomerChat);
 
 router
+    .route("/resolve-chat")
+    .post(agentAuthMiddleware, AgentController.resolveCustomerChat);
+
+router
     .route("/get-handle-chat")
     .get(agentAuthMiddleware, AgentController.getAgentHandleChat);
+
+router
+    .route("/chat") // Customer msg to Agent
+    .post(AgentController.userChatSendToAgent);
+
+router
+    .route("/chat-to-customer") // Agent msg to Customer
+    .post(agentAuthMiddleware, AgentController.agetChatSendToUser);
+
+router
+    .route("/get-conversation")
+    .post(agentAuthMiddleware, AgentController.getSingleConversation);
 
 router
     .route('/')

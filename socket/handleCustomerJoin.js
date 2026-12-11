@@ -4,7 +4,7 @@ const { default: mongoose } = require("mongoose");
 
 
 const handleCustomerJoin = async ({ data, socket, io }) => {
-    socket.join(`agent:${data.agentId}`);
+    socket.join(`agent:${String(data.agentId)}`);
 
     if (Object.keys(data).length === 0) return;
 
@@ -18,20 +18,16 @@ const handleCustomerJoin = async ({ data, socket, io }) => {
         ?.filter(msg => msg.role === "user")
         .at(-1)?.content || "";
 
-    await agentChatQueueModel.create({
+    const createChatQueue = await agentChatQueueModel.create({
         agent_id: new mongoose.Types.ObjectId(data.agentId),
-        conversation_id: conversation._id,
+        conversation_id: conversation?._id,
         chat_id: data.chatId,
         join_date: Date.now(),
         last_msg: lastMsg
     })
 
     // Emit to agent;
-    io.emit("new_customer_join", {
-        chat_id: data.chatId,
-        join_date: Date.now(),
-        last_msg: lastMsg
-    });
+    io.to(`agent:${String(data.agentId)}`).emit("new_customer_join", createChatQueue);
 }
 
 
