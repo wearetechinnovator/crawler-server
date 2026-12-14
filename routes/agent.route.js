@@ -11,7 +11,15 @@ router
 
 router
     .route("/change-password")
-    .post(AgentController.changePassword);
+    .post(agentAuthMiddleware, AgentController.changePassword);
+
+router
+    .route("/profile")
+    .post(agentAuthMiddleware, AgentController.updateProfile);
+
+router
+    .route("/workspace")
+    .get(agentAuthMiddleware, AgentController.workspace);
 
 router
     .route("/queue-chat")
@@ -30,12 +38,16 @@ router
     .get(agentAuthMiddleware, AgentController.getAgentHandleChat);
 
 router
+    .route("/leave-queue")
+    .post(AgentController.leaveQueue);
+
+router
     .route("/chat") // Customer msg to Agent
     .post(AgentController.userChatSendToAgent);
 
 router
     .route("/chat-to-customer") // Agent msg to Customer
-    .post(agentAuthMiddleware, AgentController.agetChatSendToUser);
+    .post(agentAuthMiddleware, AgentController.agentChatSendToUser);
 
 router
     .route("/get-conversation")

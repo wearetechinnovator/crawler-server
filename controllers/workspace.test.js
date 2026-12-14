@@ -1,0 +1,114 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const { randomUUID } = require("node:crypto");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const User = require("../models/user.model");
+const Property = require("../models/property.model");
+const Source = require("../models/knowledgeSource.model");
+const Widget = require("./widget.controller");
+const Properties = require("./property.controller");
+const recordCrawl = require("../events/crawlLog.listner");
+const reply = { status() { return this; }, json(value) { return value; } };
+
+const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
+test("admin settings and knowledge sources stay scoped to the active property", {
+    skip: process.env.CHAT_TEST_MONGO !== "1"
+}, async t => {
+    const name = "quanto_workspace_test_" + randomUUID();
+    const stub = (id, value) => {
+        const key = require.resolve(id);
+        const old = require.cache[key];
+        require.cache[key] = { exports: value, loaded: true };
+        t.after(() => {
+            if (old) require.cache[key] = old;
+            else delete require.cache[key];
+        });
+    };
+    const removeVectors = t.mock.fn(async () => {});
+    const enqueue = t.mock.fn(async () => { throw new Error("queue offline"); });
+    stub("../db/qdrant", { delete: removeVectors });
+    stub("../queues/crawl.queue", { addJob: enqueue });
+    const Accounts = require("./user.controller");
+    const Knowledge = require("./knowledgeSource.controller");
+    const Web = require("./webService.controller");
+    t.after(async () => {
+        if (mongoose.connection.name === name) await mongoose.connection.dropDatabase();
+        await mongoose.disconnect();
+    });
+    await mongoose.connect("mongodb://127.0.0.1:27017/" + name, { serverSelectionTimeoutMS: 3000 });
+    const owner = await User.create({ name: "Owner", phone: 1234567890 });
+    const other = new mongoose.Types.ObjectId();
+    const property = await Property.create({ user_id: owner._id, public_key: randomUUID() });
+    const propertyId = String(property._id);
+    const data = { id: String(owner._id) };
+    const request = body => ({ data, body: { propertyId, ...body } });
+    const foreign = { data: { id: String(other) }, body: { propertyId } };
+
+    await t.test("invalid selections and cross-account profile reads are rejected", async () => {
+        await assert.rejects(Accounts.switchProperty(foreign, reply), { status: 404 });
+        await assert.rejects(Accounts.getUser({ data, params: { id: String(other) } }, reply), { status: 404 });
+        await Accounts.switchProperty(request({}), reply);
+        assert.equal((await User.findById(owner._id)).selected_property, propertyId);
+    });
+
+    await t.test("defaults, repeated saves, invalid replacements and explicit logo removal", async () => {
+        const defaults = await Widget.getSettingForWidget({ params: { apiKey: property.public_key } }, reply);
+        assert.ok(defaults.data.initial_message);
+        assert.equal(defaults.data.user_id, undefined);
+        await assert.rejects(Widget.updateSetting(foreign, reply), { status: 404 });
+        const update = changes => Widget.updateSetting(request(changes), reply);
+        await update({ remove_logo: true });
+        const { header_logo } = await update({ header_logo: png });
+        const location = path.join(__dirname, "../uploads", header_logo);
+        assert.equal((await update({ bot_name: "Help" })).header_logo, header_logo);
+        assert.equal((await update({ header_logo })).header_logo, header_logo);
+        await assert.rejects(update({ header_logo: "invalid" }), { status: 422 });
+        await fs.access(location);
+        await update({ remove_logo: true });
+        await assert.rejects(fs.access(location), { code: "ENOENT" });
+        await Properties.updatePropertySetting(request({ language: "English" }), reply);
+        await Properties.updatePropertySetting(request({ language: "English" }), reply);
+    });
+
+    await t.test("URLs, pagination, deletion and queue failures", async () => {
+        const add = name => Knowledge.addKnowledge(request({ name, type: "website" }), reply);
+        await assert.rejects(add("bad url"), { status: 400 });
+        const { data: site } = await add("https://example.org/path");
+        const sourceId = String(site._id);
+        await assert.rejects(add("https://example.org/other"), { status: 409 });
+        await add("https://example.net");
+        const list = await Knowledge.getSource({ data, query: { propertyId, page: 2, limit: 1 } }, reply);
+        assert.equal(list.total, 2);
+        assert.equal(String(list.data[0]._id), sourceId);
+        await assert.rejects(Knowledge.deleteSource({ ...foreign, body: { propertyId, sourceId } }, reply), { status: 404 });
+        await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 401 });
+        await Source.updateOne({ _id: sourceId }, { is_verified: true });
+        await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 503 });
+        assert.equal((await Source.findById(sourceId)).is_crawled, "failed");
+        enqueue.mock.mockImplementation(async () => {});
+        const attempts = await Promise.allSettled([Web.crawl(request({ sourceId }), reply), Web.crawl(request({ sourceId }), reply)]);
+        assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
+        assert.equal(attempts.find(r => r.status === "rejected").reason.status, 409);
+        await assert.rejects(Knowledge.deleteSource(request({ sourceId }), reply), { status: 409 });
+        assert.equal(removeVectors.mock.callCount(), 0);
+        await recordCrawl(true, { userId: data.id, propertyId, knowledgeId: sourceId, crawledUrl: ["url"] });
+        await recordCrawl(false, { userId: data.id, propertyId, knowledgeId: sourceId, crawledUrl: [] });
+        const failed = await Source.findById(sourceId).lean();
+        assert.equal(failed.is_crawled, "failed");
+        assert.deepEqual(failed.crawled_url, ["url"]);
+        await Knowledge.deleteSource(request({ sourceId, type: "pdf" }), reply);
+        assert.equal(removeVectors.mock.calls[0].arguments[1].filter.must[1].match.value, "website");
+        assert.equal(await Source.findById(sourceId), null);
+    });
+
+    await t.test("malformed chat history is rejected before model calls", async () => {
+        const req = request({ query: "Hi", chatId: "test", history: "invalid", apiKey: property.public_key });
+        req.headers = {};
+        req.socket = {};
+        await assert.rejects(Web.query(req, reply), { status: 400 });
+        await assert.rejects(Web.queryBot(req, reply), { status: 400 });
+    });
+});

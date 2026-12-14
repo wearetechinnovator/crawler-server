@@ -16,9 +16,11 @@ const conversationSchema = new mongoose.Schema({
         type: String,
         index: true
     },
+    liveQueueId: mongoose.Schema.Types.ObjectId,
     ip_address: String,
     messages: [
         {
+            queueId: mongoose.Schema.Types.ObjectId,
             role: {
                 type: String,
                 enum: ["user", "bot", "agent"]

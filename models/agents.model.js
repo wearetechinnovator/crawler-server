@@ -16,6 +16,8 @@ const agentSchema = new mongoose.Schema({
     phone: String,
     password: String,
     address: String,
+    profile_img: String,
+    sessionVersion: { type: Number, default: 0 },
     current_handle_chat_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'agent_chat_queue',

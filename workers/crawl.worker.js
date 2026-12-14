@@ -1,13 +1,12 @@
 const { Worker } = require("bullmq");
 const redis = require("../db/redis"); // Redis Connection;
 const Qdrantclient = require("../db/qdrant");
-const { QdrantClient } = require("@qdrant/js-client-rest");
+const { randomUUID } = require("node:crypto");
 const { QdrantVectorStore } = require("@langchain/qdrant");
 const { HuggingFaceTransformersEmbeddings } = require("@langchain/community/embeddings/huggingface_transformers");
 const Crawler = require("../service/Crawler.service");
-const propertyModel = require("../models/property.model");
 const { getIO } = require("../socket/socket");
-const eventEmitter = require('../events/event');
+const recordCrawl = require("../events/crawlLog.listner");
 const { extractPdf } = require("../utils/extractPdf");
 const { extractExcel, rowsToBatchedDocuments } = require("../utils/extractExcel");
 const { readFile, deleteFile } = require('../utils/fileio');
@@ -38,7 +37,8 @@ const worker = new Worker("crawler", async (job) => {
                 concurrency: 5,
                 chunkSize: 1500,
                 chunkOverlap: 300,
-                propertyId: data.propertyId
+                propertyId: data.propertyId,
+                sourceId: data.knowledgeId
             });
 
             const { chunks, count, urls } = await crawler.start();
@@ -79,78 +79,52 @@ const worker = new Worker("crawler", async (job) => {
         }
 
         /*Convert chunks to documents*/
-        const docs = finalChunks.map((chunk) => ({
+        const crawlId = randomUUID();
+        const docs = finalChunks.filter(chunk => chunk.content?.trim()).map((chunk) => ({
             pageContent: chunk.content,
             metadata: {
                 ...chunk.meta,
                 propertyId: data.propertyId.toString(),
                 type: data.type,
-                knowledgeId: data.knowledgeId
+                knowledgeId: String(data.knowledgeId),
+                crawlId
             }
         }));
 
+        if (!docs.length) throw new Error("No content was extracted");
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
             dtype: "q8"
         });
 
-        // Delete Previous Record;
-        if (data.type === "website") {
-            await Qdrantclient.delete(
-                data.vectorCollectionName,
-                {
-                    filter: {
-                        must: [
-                            {
-                                key: "metadata.knowledgeId",
-                                match: {
-                                    value: data.knowledgeId,
-                                    type: 'website'
-                                }
-                            }
-                        ]
-                    }
-                }
-            );
-        }
-
-
-        /*Store into Qdrant*/
-        await QdrantVectorStore.fromDocuments(
-            docs,
-            embeddings,
-            {
-                client: Qdrantclient,
-                collectionName: data.vectorCollectionName
-            }
-        );
-
-        success = true;
-    } catch (err) {
-        success = false;
-        throw err;
-
-    } finally {
-        eventEmitter.emit("crawlStatus-log", {
-            crawlStatus: success,
-            data: {
-                userId: data.userId,
-                propertyId: data.propertyId,
-                url: data.url,
-                count: totalCount,
-                type: data.type,
-                knowledgeId: data.knowledgeId,
-                crawledUrl
-            }
-        })
-
-        io.to(`property:${data.propertyId}`).emit("crawl_complete", {
-            status: success, id: data.knowledgeId
+        // Keep the previous crawl available until the replacement is indexed.
+        await QdrantVectorStore.fromDocuments(docs, embeddings, {
+            client: Qdrantclient,
+            collectionName: data.vectorCollectionName
         });
 
+        if (data.type === "website") {
+            await Qdrantclient.delete(data.vectorCollectionName, {
+                filter: {
+                    must: [
+                        { key: "metadata.propertyId", match: { value: String(data.propertyId) } },
+                        { key: "metadata.type", match: { value: "website" } },
+                        { key: "metadata.knowledgeId", match: { value: String(data.knowledgeId) } }
+                    ],
+                    must_not: [{ key: "metadata.crawlId", match: { value: crawlId } }]
+                }
+            });
+        }
 
-        if (["pdf", "txt", "manual", "excel"].includes(data.type)) {
-            await deleteFile(data.filePath)
+        success = true;
+    } finally {
+        try {
+            await recordCrawl(success, { ...data, count: totalCount, crawledUrl });
+            io.to(`property:${data.propertyId}`).emit("crawl_complete", {
+                status: success, id: data.knowledgeId
+            });
+        } finally {
+            if (data.filePath) await deleteFile(data.filePath);
         }
 
     }
@@ -164,5 +138,5 @@ worker.on('completed', job => {
 });
 
 worker.on('failed', (job, err) => {
-    console.log(`${job.id} has failed with ${err.message}`);
+    console.log(`${job?.id} has failed with ${err.message}`);
 });

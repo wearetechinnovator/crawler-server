@@ -1,35 +1,25 @@
 const jwt = require("jsonwebtoken");
+const Agent = require("../models/agents.model");
 const ApiError = require("../utils/ApiError");
 
-
-const agentAuthMiddleware = async (req, res, next) => {
+async function authenticateAgent(token) {
+    let claims;
     try {
-        const METHOD = req.method;
-        let TOKEN;
-
-        // Check GET or POST method;
-        if (METHOD === "GET") {
-            TOKEN = req.headers['x-crawler'];
-        } else {
-            TOKEN = req.body.token;
-        }
-
-        if (!TOKEN) throw new ApiError(401, "No Token Provided");
-
-
-        // Check token is valid or not;
-        const decoded = jwt.verify(TOKEN, process.env.JWT_AGENT_SECRET);
-        if (!decoded) {
-            throw new ApiError(401, "Unauthorized users");
-        }
-
-        req.agent = decoded;
-
-        next();
-    } catch (error) {
-        throw new ApiError(401, "Unauthorized agent");
+        claims = jwt.verify(token, process.env.JWT_AGENT_SECRET);
+    } catch {
+        throw new ApiError(401, "Please sign in again.");
     }
-
+    if (!claims.id || claims.aud) throw new ApiError(401, "Invalid agent session.");
+    const agent = await Agent.findOne({ _id: claims.id, status: true }).select("-password");
+    if (!agent || (claims.version ?? 0) !== agent.sessionVersion) {
+        throw new ApiError(401, "Please sign in again.");
+    }
+    return agent;
 }
 
-module.exports = agentAuthMiddleware;
+module.exports = async (req, res, next) => {
+    req.agent = await authenticateAgent(req.headers["x-crawler"] || req.body?.token);
+    next();
+};
+
+module.exports.authenticateAgent = authenticateAgent;

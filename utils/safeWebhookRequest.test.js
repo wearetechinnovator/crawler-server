@@ -60,3 +60,30 @@ test("returns only validated public addresses for the pinned connection", async 
     assert.equal(target.hostname, "hooks.example");
     assert.equal(target.addresses[0].address, "8.8.8.8");
 });
+
+test("webhook requests preserve multipart bodies, pin the destination and return errors", async t => {
+    const axios = require("axios");
+    const form = new FormData();
+    form.append("name", "Visitor");
+    t.mock.method(axios, "request", async options => {
+        assert.equal(options.data, form);
+        assert.equal(options.maxRedirects, 0);
+        assert.equal(options.proxy, false);
+        assert.deepEqual(options.headers, { "X-Test": "ok" });
+        options.httpsAgent.options.lookup("8.8.8.8", { all: true }, (err, addresses) => {
+            assert.ifError(err);
+            assert.deepEqual(addresses, [{ address: "8.8.8.8", family: 4 }]);
+        });
+        return { status: 422, data: "invalid" };
+    });
+    const result = await requestWebhook({
+        url: "https://8.8.8.8/submit", method: "post", data: form,
+        headers: { Host: "ignored", "X-Test": "ok" }
+    });
+    assert.equal(result.status, 422);
+});
+
+test("delivery failures propagate to the webhook controller", async t => {
+    t.mock.method(require("axios"), "request", async () => { throw new Error("offline"); });
+    await assert.rejects(requestWebhook({ url: "https://8.8.8.8/", method: "put" }), /offline/);
+});

@@ -39,11 +39,11 @@ router
 
 router
     .route("/generate-description")
-    .post(WebhhookController.generateDescription);
+    .post(authMiddleware, WebhhookController.generateDescription);
 
 router
     .route("/export-webhook-payload")
-    .post(WebhhookController.exportWebhookPayload);
+    .post(authMiddleware, WebhhookController.exportWebhookPayload);
 
 
 module.exports = router;

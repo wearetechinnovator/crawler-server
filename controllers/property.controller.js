@@ -1,3 +1,5 @@
+const ownedProperty = require("../utils/ownedProperty");
+const userModel = require("../models/user.model");
 const ApiError = require("../utils/ApiError");
 const propertyModel = require("../models/property.model");
 const crypto = require('crypto');
@@ -166,15 +168,16 @@ class PropertyController {
         const data = req.data; // from auth middleware;
         const id = req.params.id; // from url params
 
-        const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id }, {
+        const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
             $set: {
                 is_del: true
             }
         });
 
-        if (updateProperty.modifiedCount === 0) {
-            throw new ApiError(500, "Property deletion failed");
+        if (updateProperty.matchedCount === 0) {
+            throw new ApiError(404, "Property not found");
         }
+        await userModel.updateOne({ _id: data.id, selected_property: id }, { $unset: { selected_property: 1 } });
 
         return res.status(200).json({
             msg: "Property deleted successfully"
@@ -189,15 +192,15 @@ class PropertyController {
             throw new ApiError(400, "Fill the all requires.");
         }
 
-        const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id }, {
+        const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
             $set: {
                 name: name,
                 business_type
             }
         })
 
-        if (updateProperty.modifiedCount === 0) {
-            throw new ApiError(500, "Property not update");
+        if (updateProperty.matchedCount === 0) {
+            throw new ApiError(404, "Property not found");
         }
 
         return res.status(200).json({ msg: 'Property update successfully' });
@@ -214,13 +217,13 @@ class PropertyController {
         // Generate new public key for bot
         const public_key = crypto.randomBytes(20).toString('hex');
 
-        const updateProperty = await propertyModel.updateOne({ _id: propertyId, user_id: data.id }, {
+        const updateProperty = await propertyModel.updateOne({ _id: propertyId, user_id: data.id, is_del: false }, {
             $set: {
                 public_key
             }
         })
 
-        if (updateProperty.modifiedCount === 0) {
+        if (updateProperty.matchedCount === 0) {
             throw new ApiError(500, "Key rotation failed");
         }
 
@@ -272,16 +275,13 @@ class PropertyController {
             custom_system_prompt = ""
         }
 
-        const update = await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
+        await ownedProperty(propertyId, data.id);
+        await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
             $set: {
                 behaves_with_human, response_creativity, response_length,
                 language, knowledge_strictness, custom_system_prompt, tone_of_voice, behavior_equalizer
             }
         }, { upsert: true })
-
-        if (update.modifiedCount === 0) {
-            throw new ApiError(500, "Setting not update");
-        }
 
         return res.status(200).json({ msg: "Property Setting update successfully" })
     }
@@ -294,6 +294,7 @@ class PropertyController {
             throw new ApiError(400, "Property id is required.")
         }
 
+        await ownedProperty(propertyId, data.id);
         const getData = await propertySettingModel.findOne({
             user_id: data.id,
             property_id: propertyId
@@ -315,6 +316,7 @@ class PropertyController {
             throw new ApiError(400, "Property id and user prompt is required.")
         }
 
+        await ownedProperty(propertyId, req.data.id);
         const llm = new ChatGroq({
             model: "openai/gpt-oss-20b",
             apiKey: process.env.GROQ_API_KEY,

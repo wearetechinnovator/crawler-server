@@ -1,3 +1,6 @@
+const { isObjectIdOrHexString } = require("mongoose");
+const { deleteFile } = require("../utils/fileio");
+const ownedProperty = require("../utils/ownedProperty");
 const userModel = require("../models/user.model");
 const propertyModel = require("../models/property.model");
 const conversationModel = require("../models/conversation.model");
@@ -9,8 +12,8 @@ const Qdrantclient = require("../db/qdrant");
 const { ChatGroq } = require("@langchain/groq");
 const { createAgent } = require("langchain");
 const { generateTools } = require("../tools/generateTools");
-const { tempCache, chatType } = require("../db/tempCache");
-const eventEmitter = require('../events/event');
+const { saveExchange } = require("../service/liveChat");
+const { getIO } = require("../socket/socket");
 const { addJob } = require("../queues/crawl.queue");
 const { saveFile } = require("../utils/saveFile");
 const generatePrompt = require("../utils/generatePrompt");
@@ -23,135 +26,93 @@ const toPublicHookForm = (hook) => hook ? ({
 }) : null;
 
 
+function parseHistory(history) {
+    try {
+        const items = Array.isArray(history) ? history : JSON.parse(history || "[]");
+        if (!Array.isArray(items)) throw new Error();
+        return items.filter(item => item && typeof item === "object" && item.type !== "form");
+    } catch {
+        throw new ApiError(400, "Invalid chat history");
+    }
+}
+
 class WebServiceController {
     static async crawl(req, res) {
-        let {
-            propertyId, maxPages,
-            type = "website", // type: website | pdf | txt | manual
-            base64FileData, fileName,
-            manualContent,
-            reCrawl,
-            sourceId // if type is website crawl using sourceId
-        } = req.body;
-        const data = req.data; // from auth middleware;
+        const { propertyId, maxPages, type = "website", sourceId, manualContent } = req.body;
+        const userId = req.data.id;
 
-        if (!propertyId) {
-            throw new ApiError(400, "URL is required");
-        }
+        await ownedProperty(propertyId, userId);
 
+        const user = await userModel.findById(userId);
+        if (!user) throw new ApiError(404, "User not found");
 
-        // Property Verification Service Call; 
-        // ***** [UNCOMMENT IN PRODUCTION] *****🏁
-        // const isVerify = await propertyVerification({ propertyId: propertyId });
-
-        // if (isVerify.verify === false) {
-        //     throw new ApiError(401, isVerify.msg);
-        // }
-
-
-        // Get user data;
-        const userData = await userModel.findOne({ _id: data.id });
-
-        // Get Property URL;
-        const property = await propertyModel.findOne({ _id: propertyId })
-        const knowledgeSource = await knowledgeSourceModel.findOne({
-            user_id: data.id,
-            _id: sourceId
-        })
-
-        // Check alredy crawling mean onprocess or not;
-        if (knowledgeSource && knowledgeSource.is_crawled === "crawling") {
-            throw new ApiError(
-                409,
-                "Website crawling is in progress. Please try again after completion."
-            );
-        }
-
-        let jobData;
+        const job = { userId, propertyId, type, vectorCollectionName: user.vector_collection_name };
+        let source;
 
         if (type === "website") {
-            // First check website is verified
-            if (!knowledgeSource.is_verified) {
-                await knowledgeSourceModel.updateOne({ _id: sourceId }, {
-                    $set: {
-                        is_verified: false
-                    }
-                })
+            if (!isObjectIdOrHexString(sourceId)) 
+                throw new ApiError(400, "Invalid source ID");
 
-                throw new ApiError(401, 'Website is unverified');
-            }
+            const filter = { _id: sourceId, user_id: userId, property_id: propertyId, type };
+            const website = await knowledgeSourceModel.findOne(filter);
+            if (!website) throw new ApiError(404, "Website not found");
+            if (!website.is_verified) throw new ApiError(401, "Website is unverified");
 
-            const url = knowledgeSource.name;
+            source = await knowledgeSourceModel.findOneAndUpdate(
+                { ...filter, is_verified: true, is_crawled: { $ne: "crawling" } },
+                { $set: { is_crawled: "crawling" } },
+                { returnDocument: "after" }
+            );
 
-            jobData = {
-                url: url,
-                maxPages: maxPages,
-                userId: data.id,
-                propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name,
-                type
-            }
-        }
-
-        else if (["pdf", "txt", "manual", "excel"].includes(type)) {
-            const allowFormat = {
-                excel: ["xlsx", "csv", "xls"],
-                pdf: ['pdf'],
-                txt: ['txt']
-            };
+            if (!source) throw new ApiError(409, "Website crawl already in progress");
+            job.url = source.name;
+            job.maxPages = maxPages;
+        } else if (["pdf", "txt", "manual", "excel"].includes(type)) {
+            const formats = { excel: ["xlsx", "csv", "xls"], pdf: ["pdf"], txt: ["txt"] };
+            let { base64FileData, fileName } = req.body;
 
             if (type === "manual") {
-                const base64 = Buffer.from(manualContent, "utf8").toString("base64");
-                base64FileData = `data:text/plain;base64,${base64}`;
+                if (typeof manualContent !== "string" || !manualContent.trim()) throw new ApiError(400, "Text is required");
+                base64FileData = "data:text/plain;base64," + Buffer.from(manualContent).toString("base64");
+                fileName = fileName || "Manual text";
             }
 
-            const file = await saveFile(base64FileData, type, allowFormat[type], fileName);
-            if (!file.success) {
+            if (typeof fileName !== "string" || !fileName.trim()) 
+                throw new ApiError(400, "File name is required");
+
+            const file = await saveFile(base64FileData, type, formats[type], fileName);
+            
+            if (!file.success) 
                 throw new ApiError(422, file.err);
+            
+            job.filePath = file.file;
+
+            try {
+                source = await knowledgeSourceModel.create({
+                    user_id: userId, property_id: propertyId, 
+                    type, name: fileName, is_crawled: "crawling"
+                });
+            } catch (error) {
+                await deleteFile(job.filePath);
+                throw error;
             }
-
-            jobData = {
-                filePath: file.file,
-                userId: data.id,
-                propertyId: propertyId,
-                vectorCollectionName: userData.vector_collection_name,
-                type,
-            }
-        }
-
-
-        let insertKnowledgeSource = null;
-
-        if (type !== "website") {
-            insertKnowledgeSource = await knowledgeSourceModel.create({
-                user_id: data.id,
-                property_id: propertyId,
-                type: type,
-                name: fileName,
-                is_crawled: "crawling"
-            })
         } else {
-            await knowledgeSourceModel.updateOne({ _id: sourceId }, {
-                $set: {
-                    is_crawled: 'crawling'
-                }
-            });
+            throw new ApiError(400, "Unsupported knowledge source");
         }
 
-        // Add Crawl data in queue;
-        await addJob({
-            ...jobData,
-            knowledgeId: type === 'website' ? sourceId : insertKnowledgeSource?._id
-        });
+        try {
+            await addJob({ ...job, knowledgeId: String(source._id) });
+        } catch {
+            if (job.filePath) await deleteFile(job.filePath);
+            await knowledgeSourceModel.updateOne(
+                { _id: source._id, is_crawled: "crawling" }, { $set: { is_crawled: "failed" } }
+            );
+            throw new ApiError(503, "Could not schedule the crawl. Please try again.");
+        }
 
-        return res.status(200).json({
-            message: "Crawling has started and is currently in progress.",
-            data: insertKnowledgeSource // new created knowledge source data;
-        });
-
+        return res.status(200).json({ message: "Crawling has started.", data: source });
     }
 
-    // For dashboard chatbot
     static async query(req, res) {
         const { query, history, propertyId, chatId } = req.body;
         const data = req.data; // from auth middleware
@@ -160,7 +121,7 @@ class WebServiceController {
 
         let groqKey = process.env.GROQ_API_KEY;
 
-        if (!query) {
+        if (typeof query !== "string" || !query.trim()) {
             throw new ApiError(400, "Query is required.");
         }
 
@@ -168,10 +129,12 @@ class WebServiceController {
             throw new ApiError(400, "A valid chat ID is required.");
         }
 
+        const property = await propertyModel.findOne({ _id: propertyId, user_id: data.id, is_del: false });
+        if (!property) throw new ApiError(404, "Property not found.");
         const userData = await userModel.findOne({ _id: data.id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
-        const historyWithoutForm = JSON.parse(history)?.filter((h) => h.type !== 'form') || []
+        const historyWithoutForm = parseHistory(history);
 
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
@@ -196,7 +159,8 @@ class WebServiceController {
 
         try {
             // Get Dynamic Tools
-            const toolsArr = await generateTools({ propertyId: propertyId, chatId });
+            const handoff = {};
+            const toolsArr = await generateTools({ propertyId, handoff });
 
             const llm = new ChatGroq({
                 model: "openai/gpt-oss-20b",
@@ -217,7 +181,7 @@ class WebServiceController {
                         content: ` ${systemPrompt}
 
                             Previous Chat History:
-                            ${historyWithoutForm || ''}
+                            ${JSON.stringify(historyWithoutForm)}
 
                             Context:
                             ${context}`
@@ -231,30 +195,19 @@ class WebServiceController {
 
             const finalMessage = response.messages[response.messages.length - 1];
 
-            const botReply = finalMessage.content;
-            const hookData = tempCache.get(chatId);
-
-            eventEmitter.emit("save-conversation", {
-                userId: data.id,
-                propertyId,
-                query,
-                botReply,
-                ip_address: ip,
-                chat_id: chatId
-            })
-
-            tempCache.delete(chatId); // Clear cache;
-
-            const getAgentId = chatType.get(chatId);
-
-            // if (getAgentId) chatType.delete(chatId);
+            const hookData = handoff.hook;
+            const { botReply, liveChat } = await saveExchange(getIO(), {
+                userId: userData._id, propertyId, chatId, query, botReply: finalMessage.content, ip,
+                requestAgent: handoff.requested && !hookData
+            });
 
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
                 type: hookData ? "form" : "msg",
-                chat_with: getAgentId ? getAgentId : 'bot'
+                handoff: liveChat,
+                chat_with: liveChat ? "agent" : "bot"
             });
 
         } catch (err) {
@@ -267,16 +220,18 @@ class WebServiceController {
                     type: "msg"
                 });
             }
+            throw err;
         }
     }
 
     // For public widget (chatbot)
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
+        if (typeof apiKey !== "string" || !apiKey.trim()) throw new ApiError(400, "Invalid API key");
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
         let groqKey = process.env.GROQ_API_KEY
 
-        if (!query) {
+        if (typeof query !== "string" || !query.trim()) {
             throw new ApiError(400, "Query is required");
         }
 
@@ -300,7 +255,7 @@ class WebServiceController {
         const userData = await userModel.findOne({ _id: property.user_id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
-        const historyWithoutForm = JSON.parse(history).filter((h) => h.type !== 'form') || [];
+        const historyWithoutForm = parseHistory(history);
 
 
         const embeddings = new HuggingFaceTransformersEmbeddings({
@@ -328,7 +283,8 @@ class WebServiceController {
 
         try {
             // Get Dynamic Tools
-            const toolsArr = await generateTools({ propertyId: propertyId });
+            const handoff = {};
+            const toolsArr = await generateTools({ propertyId, handoff });
 
             const llm = new ChatGroq({
                 model: "openai/gpt-oss-20b",
@@ -349,7 +305,7 @@ class WebServiceController {
                         content: ` ${systemPrompt}
 
                             Previous Chat History:
-                            ${historyWithoutForm || ''}
+                            ${JSON.stringify(historyWithoutForm)}
 
                             Context:
                             ${context}`
@@ -363,28 +319,19 @@ class WebServiceController {
 
             const finalMessage = response.messages[response.messages.length - 1];
 
-            const botReply = finalMessage.content;
-            const hookData = tempCache.get(`${propertyId}:${chatId}`);
-
-            eventEmitter.emit("save-conversation", {
-                userId: userData._id,
-                propertyId,
-                query,
-                botReply,
-                ip_address: ip,
-                chat_id: chatId
-            })
-
-            tempCache.delete(`${propertyId}:${chatId}`); // Clear cache;
-
-            const getChatType = chatType.get(chatId);
+            const hookData = handoff.hook;
+            const { botReply, liveChat } = await saveExchange(getIO(), {
+                userId: userData._id, propertyId, chatId, query, botReply: finalMessage.content, ip,
+                requestAgent: handoff.requested && !hookData
+            });
 
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
                 type: hookData ? "form" : "msg",
-                chat_with: getChatType ? 'agent' : 'bot'
+                handoff: liveChat,
+                chat_with: liveChat ? "agent" : "bot"
             });
 
         } catch (err) {
@@ -401,6 +348,7 @@ class WebServiceController {
                     type: "msg"
                 });
             }
+            throw err;
         }
     }
 

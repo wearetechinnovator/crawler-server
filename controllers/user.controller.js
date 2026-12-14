@@ -3,8 +3,8 @@ const userModel = require("../models/user.model");
 const ApiError = require("../utils/ApiError");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const fs = require("node:fs");
-const path = require('node:path');
+const saveImage = require("../utils/managedImage");
+const ownedProperty = require("../utils/ownedProperty");
 const crypto = require("crypto");
 const Qdrantclient = require("../db/qdrant");
 
@@ -71,7 +71,7 @@ class UserController {
 
         return res.status(201).json({
             msg: "User created successfully",
-            data: user
+            data: { _id: user._id, name: user.name, phone: user.phone }
         });
     }
 
@@ -80,64 +80,17 @@ class UserController {
         const data = req.data; // from auth middleware;
 
         const userData = await userModel.findById(data.id);
-        const filePath = path.join(__dirname, "..", "uploads");
-        let fileName = userData.profile_img;
-
-
-
-        if (profile_img) {
-            // Delete previous image if exists
-            if (userData.profile_img) {
-                const oldFile = path.join(filePath, userData.profile_img);
-
-                if (fs.existsSync(oldFile)) {
-                    fs.unlinkSync(oldFile);
-                }
-            }
-
-            const matches = profile_img.match(/^data:(.+);base64,(.+)$/);
-            if (!matches) {
-                throw new ApiError(400, "Invalid image format");
-            }
-
-            const ext = matches[1].split("/")[1];
-            const buffer = Buffer.from(matches[2], "base64");
-
-            // Create new file name
-            fileName = `DP_${crypto.randomUUID()}_${Date.now()}.${ext}`;
-
-            fs.writeFileSync(
-                path.join(filePath, fileName),
-                buffer
-            );
-        }
-
-        // If user remove profile picture;
-        if (removeImg) {
-            if (userData.profile_img) {
-                const oldFile = path.join(filePath, userData.profile_img);
-
-                if (fs.existsSync(oldFile)) {
-                    fs.unlinkSync(oldFile);
-                }
-            }
-
-            fileName = '';
-        }
-
-
-
-        const updatedUser = await userModel.updateOne({ _id: data.id }, {
-            $set: {
-                name,
-                profile_img: fileName
-            }
+        if (!userData) throw new ApiError(404, "User not found");
+        if (typeof name !== "string" || !name.trim()) throw new ApiError(400, "Name is required");
+        const fileName = await saveImage({
+            previous: userData.profile_img, image: profile_img, remove: removeImg === true,
+            prefix: "DP", maxBytes: 800 * 1024
+        }, async filename => {
+            const changes = { name };
+            if (filename !== undefined) changes.profile_img = filename;
+            const updated = await userModel.updateOne({ _id: data.id }, { $set: changes });
+            if (!updated.matchedCount) throw new ApiError(404, "User not found");
         });
-
-
-        if (updatedUser.modifiedCount === 0) {
-            throw new ApiError(404, "User not updated!");
-        }
 
         return res.status(200).json({
             msg: "User updated successfully",
@@ -150,10 +103,10 @@ class UserController {
     }
 
     static async getUser(req, res) {
-        const id = req.params.id;
+        if (req.params.id && req.params.id !== req.data.id) throw new ApiError(404, "User not found");
         const data = req.data; // from auth middleware;
 
-        const user = await userModel.findById(id || data.id).select("-password");
+        const user = await userModel.findById(data.id).select("-password");
         if (!user) {
             throw new ApiError(404, "User not found");
         }
@@ -167,7 +120,7 @@ class UserController {
     static async login(req, res) {
         const { phone, password } = req.body;
 
-        if (!phone || !password) {
+        if (!phone || typeof password !== "string" || !password) {
             throw new ApiError(400, "Phone and password are required");
         }
 
@@ -197,6 +150,9 @@ class UserController {
         const { current_password, new_password } = req.body;
         const data = req.data; // from auth middleware;
 
+        if (typeof current_password !== "string" || !current_password || typeof new_password !== "string" || !new_password.trim()) {
+            throw new ApiError(400, "Current and new passwords are required");
+        }
         const userData = await userModel.findOne({ _id: data.id });
 
         if (!userData) {
@@ -244,7 +200,7 @@ class UserController {
                 process.env.JWT_SECRET
             );
 
-            if (!decoded) {
+            if (!decoded?.id || !await userModel.exists({ _id: decoded.id })) {
                 return res.status(401).json({ valid: false });
             }
 
@@ -275,6 +231,7 @@ class UserController {
             throw new ApiError(400, "property id required");
         }
 
+        await ownedProperty(propertyId, data.id);
         await userModel.updateOne({ _id: data.id }, {
             $set: {
                 selected_property: propertyId

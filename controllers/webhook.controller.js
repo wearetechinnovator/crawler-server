@@ -21,8 +21,7 @@ class WebHookController {
 
         const data = req.data; // from auth middleware;
 
-        if ([webhook_name, webhook_url, signature_header_name]
-            .some((field) => !field || field === "")) {
+        if (!webhook_name || !webhook_url || !propertyId || (authentication_type === "signature" && !signature_header_name)) {
             throw new ApiError(400, "required fields are empty");
         }
 
@@ -32,6 +31,8 @@ class WebHookController {
 
 
         // Check existance;
+        const property = await propertyModel.exists({ _id: propertyId, user_id: data.id, is_del: false });
+        if (!property) throw new ApiError(404, "Property not found.");
         const isExist = await webhookModel.findOne({ webhook_name, property_id: propertyId, is_del: false });
 
         if (isExist) {
@@ -67,8 +68,7 @@ class WebHookController {
 
         const data = req.data; // from auth middleware;
 
-        if ([id, webhook_name, webhook_url, signature_header_name]
-            .some((field) => !field || field === "")) {
+        if (!id || !webhook_name || !webhook_url || (authentication_type === "signature" && !signature_header_name)) {
             throw new ApiError(400, "required fields are empty");
         }
 
@@ -78,8 +78,10 @@ class WebHookController {
 
 
         // Check existance;
+        const hook = await webhookModel.findOne({ _id: id, user_id: data.id, is_del: false });
+        if (!hook) throw new ApiError(404, "Webhook not found.");
         const isExist = await webhookModel.findOne({
-            webhook_name,
+            property_id: hook.property_id, webhook_name,
             _id: {
                 $ne: id,
             },
@@ -101,7 +103,7 @@ class WebHookController {
             }
         })
 
-        if (update.modifiedCount === 0) {
+        if (update.matchedCount === 0) {
             throw new ApiError(500, "Webhook not update");
         }
 
@@ -189,7 +191,7 @@ class WebHookController {
         }
 
         const logs = await webhookLogModel.find(filterData)
-            .populate('webhook_id')
+            .populate('webhook_id', 'webhook_name')
             .skip(skip)
             .limit(limit)
             .sort({ _id: -1 })
@@ -304,10 +306,13 @@ class WebHookController {
                 : [];
 
             const buildNestedJson = (fields) => {
-                const finalReturnData = {};
+                const finalReturnData = Object.create(null);
 
                 for (const field of fields) {
                     const path = field.field_name.split(".");
+                    if (path.some(key => ["__proto__", "constructor", "prototype"].includes(key))) {
+                        throw new ApiError(422, "Invalid mapped field name.");
+                    }
                     let current = finalReturnData;
 
                     path.forEach((key, index) => {
@@ -315,11 +320,11 @@ class WebHookController {
 
                         if (isLast) {
                             if (field.type === "object") {
-                                if (!current[key]) {
+                                if (!Object.hasOwn(current, key)) {
                                     current[key] = {};
                                 }
                             } else if (field.type === "array") {
-                                if (!current[key]) {
+                                if (!Object.hasOwn(current, key)) {
                                     current[key] = [];
                                 }
                             } else {
@@ -359,7 +364,7 @@ class WebHookController {
                                 current[key] = value;
                             }
                         } else {
-                            if (!current[key]) {
+                            if (!Object.hasOwn(current, key)) {
                                 current[key] = {};
                             }
 
@@ -379,7 +384,7 @@ class WebHookController {
             }
 
             for (const f of payload) {
-                const value = result[f.field_name];
+                const value = Object.hasOwn(result, f.field_name) ? result[f.field_name] : undefined;
 
                 // Required validation
                 if (f.is_required === "yes") {
@@ -413,6 +418,7 @@ class WebHookController {
 
                     case "date": {
                         const d = new Date(value);
+                        if (Number.isNaN(d.getTime())) return res.status(422).json({ err: "Invalid date" });
 
                         if (f.min_date && d < new Date(f.min_date)) {
                             return res.status(422).json({
@@ -431,6 +437,7 @@ class WebHookController {
 
                     case "date-time": {
                         const dt = new Date(value);
+                        if (Number.isNaN(dt.getTime())) return res.status(422).json({ err: "Invalid date and time" });
 
                         if (f.min_date && dt < new Date(f.min_date)) {
                             return res.status(422).json({
@@ -494,7 +501,7 @@ class WebHookController {
                         const fileExt = result[`${f.field_name}_ext`]?.toLowerCase();
 
                         // Validate Base64
-                        const matches = value.match(/^data:(.+);base64,(.+)$/);
+                        const matches = typeof value === "string" && value.match(/^data:(.+);base64,(.+)$/);
 
                         if (!matches) {
                             return res.status(422).json({ err: `${f.field_label} is not a valid file` });
@@ -504,7 +511,7 @@ class WebHookController {
                         const buffer = Buffer.from(base64, "base64");
 
                         // Detect actual file type from binary
-                        const detected = await fileTypeFromBuffer(buffer);
+                        const detected = await fileTypeFromBuffer(buffer).catch(() => null);
 
                         if (!detected) {
                             return res.status(422).json({
@@ -570,7 +577,7 @@ class WebHookController {
 
             //Authentication
             if (hook.authentication_type === "bearer_token") {
-                headers["Authorization"] = `Bearer ${hook.secret_token}`;
+                headers["Authorization"] = `Bearer ${hook.secret_token.replace(/^Bearer\s+/i, "")}`;
             }
 
             if (hook.authentication_type === "signature") {
@@ -603,10 +610,7 @@ class WebHookController {
                         const base64Data = matches[2];
                         const buffer = Buffer.from(base64Data, "base64");
 
-                        body.append(field.field_name, buffer, {
-                            filename: filename,
-                            contentType: mimeType,
-                        });
+                        body.append(field.field_name, new Blob([buffer], { type: mimeType }), filename || "file");
                     } else {
                         body.append(field.field_name, value);
                     }
@@ -616,7 +620,7 @@ class WebHookController {
 
 
             // Attach Extranal headers;
-            if (hook.header.length > 0) {
+            if (hook.header?.length > 0) {
                 let extraHeader = {};
 
                 hook.header.forEach((h, _) => {
@@ -631,6 +635,10 @@ class WebHookController {
                 method: hook.http_method,
                 headers,
                 data: hook.is_mapped ? finalMapJson : body
+            }).catch(error => {
+                const status = ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? 504 : 502;
+                eventEmitter.emit("webhook.executed", { hook, response: { status, data: { status } } });
+                throw error;
             });
 
             eventEmitter.emit("webhook.executed", {
@@ -649,7 +657,7 @@ class WebHookController {
             return res.status(200).json({ msg: "Webhook submitted successfully" });
 
         } catch (err) {
-            console.error("Webhook submission failed:");
+            if (err instanceof ApiError) return res.status(err.status).json({ err: err.message });
             if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") {
                 return res.status(504).json({ err: "Request timed out" });
             }

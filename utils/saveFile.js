@@ -1,14 +1,13 @@
 const fs = require("fs/promises");
 const path = require("path");
 const { fileTypeFromBuffer } = require("file-type");
-const ApiError = require("../utils/ApiError");
 const crypto = require("crypto");
 
 
 // allowFormat: pdf | txt;
 const saveFile = async (base64Data, type, allowFormat, filename) => {
     try {
-        const matches = base64Data.match(/^data:(.+);base64,(.+)$/);
+        const matches = typeof base64Data === "string" && base64Data.match(/^data:([^,]*);base64,([A-Za-z0-9+/]+={0,2})$/);
 
         if (!matches) {
             return {
@@ -68,7 +67,10 @@ const saveFile = async (base64Data, type, allowFormat, filename) => {
             }
         }
 
-        const filePath = path.join(__dirname, "..", "temp", `${crypto.randomUUID()}-${filename}`);
+        const temp = path.join(__dirname, "..", "temp");
+        await fs.mkdir(temp, { recursive: true });
+        const extension = type === "excel" ? path.extname(filename).toLowerCase() : (type === "pdf" ? ".pdf" : ".txt");
+        const filePath = path.join(temp, crypto.randomUUID() + extension);
 
         await fs.writeFile(filePath, buffer);
 
@@ -80,7 +82,7 @@ const saveFile = async (base64Data, type, allowFormat, filename) => {
     } catch (err) {
         return {
             success: false,
-            err: err.message
+            err: "Unable to process the uploaded file."
         };
     }
 };

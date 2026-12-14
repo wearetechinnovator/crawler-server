@@ -7,14 +7,19 @@ const { getIO } = require("../socket/socket");
 class Crawler {
     constructor(options = {}) {
         this.propertyId = options.propertyId;
+        this.sourceId = options.sourceId;
 
         this.startUrl = options.startUrl;
         this.host = new URL(this.startUrl).host;
 
         this.maxPages = options.maxPages || 100;
 
-        this.chunkSize = options.chunkSize || 1200;
-        this.chunkOverlap = options.chunkOverlap || 200;
+        this.chunkSize = options.chunkSize ?? 1200;
+        this.chunkOverlap = options.chunkOverlap ?? 200;
+        if (!Number.isInteger(this.chunkSize) || !Number.isInteger(this.chunkOverlap) ||
+            this.chunkOverlap < 0 || this.chunkOverlap >= this.chunkSize) {
+            throw new RangeError("Chunk overlap must be nonnegative and smaller than chunk size");
+        }
 
         this.visited = new Set();
 
@@ -35,7 +40,8 @@ class Crawler {
 
     async init() {
         this.browser = await chromium.launch({
-            headless: true
+            headless: true,
+            executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined
         });
 
         this.context = await this.browser.newContext();
@@ -141,6 +147,7 @@ class Crawler {
                 }
             });
 
+            if (end >= cleanText.length) break;
             start += this.chunkSize - this.chunkOverlap;
         }
 
@@ -150,7 +157,7 @@ class Crawler {
     sendProgress(propertyId, url) {
         try {
             const io = getIO();
-            io.to(`crawl:${propertyId}`).emit("page_crawling", { url });
+            io.to(`crawl:${propertyId}`).emit("page_crawling", { url, sourceId: this.sourceId });
         } catch (err) {
             console.error("Socket Error:", err.message);
         }
@@ -159,7 +166,7 @@ class Crawler {
     sendViaSocket({ propertyId, name, data }) {
         try {
             const io = getIO();
-            io.to(`crawl:${propertyId}`).emit(name, data);
+            io.to(`crawl:${propertyId}`).emit(name, { ...data, sourceId: this.sourceId });
         } catch (err) {
             console.error("Socket Error:", err.message);
         }
@@ -183,12 +190,13 @@ class Crawler {
         const page = await this.context.newPage();
 
         try {
-            await page.goto(url, {
+            const response = await page.goto(url, {
                 waitUntil: "domcontentloaded",
                 timeout: 30000
             });
 
 
+            if (!response?.ok()) throw new Error("Page did not load successfully");
             const title = await page.title();
             const favicon = await page.evaluate(() => {
                 const icon =
@@ -242,7 +250,7 @@ class Crawler {
                 if (normalized && this.isValidUrl(normalized) && !this.visited.has(normalized)) {
                     this.queue.add(() =>
                         this.crawlPage(normalized)
-                    );
+                    ).catch(error => console.error("Page failed", error.message));
                 }
             }
         } catch (err) {
@@ -253,10 +261,9 @@ class Crawler {
     }
 
     async start() {
-        await this.init();
-
         try {
-            this.queue.add(() =>
+            await this.init();
+            await this.queue.add(() =>
                 this.crawlPage(this.startUrl)
             );
 
