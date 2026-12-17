@@ -7,6 +7,7 @@ const { default: mongoose } = require("mongoose");
 const ownedProperty = require("../utils/ownedProperty");
 const { VERIFICATION_FILE } = require("../utils/Constant");
 const { websiteVerification } = require('../service/websiteVerification');
+const { sourceConditions } = require("../service/crawlIndex");
 
 
 
@@ -92,13 +93,7 @@ class KnowledgeSourceController {
         if (!userData) throw new ApiError(404, "User not found");
         await Qdrantclient.delete(userData.vector_collection_name, {
             wait: true,
-            filter: {
-                must: [
-                    { key: "metadata.propertyId", match: { value: String(propertyId) } },
-                    { key: "metadata.type", match: { value: source.type } },
-                    { key: "metadata.knowledgeId", match: { value: String(sourceId) } }
-                ]
-            }
+            filter: { must: sourceConditions(propertyId, source.type, sourceId) }
         });
 
         const deleted = await knowledgeSourceModel.deleteOne({ ...filter, is_crawled: { $ne: "crawling" } });

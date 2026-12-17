@@ -17,7 +17,7 @@ class Crawler {
         this.host = new URL(this.startUrl).host;
         this.canonicalOrigin = null;
 
-        this.maxPages = options.maxPages ?? 100;
+        this.maxPages = options.maxPages ?? 500;
         if (!Number.isSafeInteger(this.maxPages) || this.maxPages < 1) {
             throw new RangeError("Invalid page limit");
         }
