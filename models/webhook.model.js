@@ -60,6 +60,8 @@ const webhookSchema = new mongoose.Schema({
             file_size: Number,
             min_date: Date,
             max_date: Date,
+            min_time: String,
+            max_time: String,
             max_len: Number,
             min_len: Number
         }

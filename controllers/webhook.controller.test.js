@@ -89,3 +89,102 @@ test("webhook submission reports unsuccessful deliveries and sends one bearer pr
     await WebHookController.callWebhook(req, res);
     assert.equal(res.code, 504);
 });
+
+const webhookLogModel = require("../models/webhookLog.model");
+const userId = "64b000000000000000000001";
+const propertyId = "64b000000000000000000002";
+const hookId = "64b000000000000000000003";
+const response = () => ({
+    status(code) { this.code = code; return this; },
+    json(body) { this.body = body; }
+});
+
+test("add and edit reject broken payload, header, URL and mapping settings", async t => {
+    t.mock.method(webhookModel, "findOne", async () => ({ property_id: propertyId }));
+    const field = { field_name: "slot", field_label: "Slot", placeholder: "When?", type: "time" };
+    const body = {
+        id: hookId, propertyId, webhook_name: "Booking", description: "Book a slot",
+        webhook_url: "https://example.com", payload: [field]
+    };
+    for (const invalid of [
+        { payload: [field, field] },
+        { payload: [{ ...field, min_time: "18:00", max_time: "09:00" }] },
+        { header: [{ header_name: "X-Test", header_value: " " }] },
+        { webhook_url: "http://example.com" },
+        { is_mapped: true, user_raw_payload: "{}", mapped_json: "null" }
+    ]) {
+        const req = { data: { id: userId }, body: { ...body, ...invalid } };
+        await assert.rejects(WebHookController.addHook(req, response()), { status: 400 });
+        await assert.rejects(WebHookController.updateHook(req, response()), { status: 400 });
+    }
+});
+
+test("deleted or unavailable hooks return 404 for edit and repeated delete", async t => {
+    const find = t.mock.method(webhookModel, "findOne", () => ({ lean: async () => null }));
+    const update = t.mock.method(webhookModel, "updateOne", async () => ({ modifiedCount: 0 }));
+    const req = { params: { id: hookId }, data: { id: userId } };
+    await assert.rejects(WebHookController.getSingleHook(req, response()), { status: 404 });
+    await assert.rejects(WebHookController.deleteHook(req, response()), { status: 404 });
+    for (const operation of [find, update]) {
+        assert.deepEqual(operation.mock.calls[0].arguments[0], { _id: hookId, user_id: userId, is_del: false });
+    }
+});
+
+test("webhook report scopes totals by property and handles empty and rounded rates", async t => {
+    const count = t.mock.method(webhookModel, "countDocuments", async () => 2);
+    const totals = t.mock.method(webhookLogModel, "aggregate", async () => []);
+    const req = { query: { propertyId }, data: { id: userId } };
+    const res = response();
+    await WebHookController.webhookReport(req, res);
+    assert.deepEqual(count.mock.calls[0].arguments[0], { user_id: userId, property_id: propertyId, is_del: false, status: "true" });
+    const { $match } = totals.mock.calls[0].arguments[0][0];
+    assert.equal(String($match.user_id), userId);
+    assert.equal(String($match.property_id), propertyId);
+    assert.deepEqual(res.body, {
+        activeHooks: 2, totalDelivery: 0, successDelivery: 0, failDelivery: 0, successPercentage: 0, failPercentage: 0
+    });
+    totals.mock.mockImplementation(async () => [{ totalDelivery: 16, successDelivery: 10 }]);
+    await WebHookController.webhookReport(req, res);
+    assert.equal(res.body.failDelivery, 6);
+    assert.equal(res.body.successPercentage + res.body.failPercentage, 100);
+});
+
+test("delivery handles newline choices, time bounds, array mapping and empty optional form values", async t => {
+    const hook = {
+        webhook_url: "https://8.8.8.8/test", http_method: "post", payload_format: "json",
+        payload: [
+            { field_name: "color", type: "select", set_of_value: ["Red\nBlue"] },
+            { field_name: "days", type: "checkbox", set_of_value: ["Mon\nTue"] },
+            { field_name: "slot", type: "time", min_time: "09:00", max_time: "18:00" },
+            { field_name: "notes", type: "text" },
+            { field_name: "timestamp", type: "text" }
+        ],
+        is_mapped: true, user_raw_payload: '{"items":[{"color":null,"days":"","stamp":""}]}',
+        mapped_json: JSON.stringify([
+            { field_name: "items", type: "array" },
+            { field_name: "items[0]", type: "object" },
+            { field_name: "items[0].color", map_with: "color" },
+            { field_name: "items[0].days", map_with: "days" },
+            { field_name: "items[0].stamp", map_with: "timestamp", is_field: true }
+        ])
+    };
+    t.mock.method(propertyModel, "findOne", () => ({ select: async () => ({ _id: propertyId }) }));
+    t.mock.method(webhookModel, "findOne", () => ({ lean: async () => hook }));
+    const request = t.mock.method(require("axios"), "request", async () => ({ status: 204 }));
+    const result = { color: "Blue", days: ["Mon", "Tue"], slot: "09:00", timestamp: "user value" };
+    const submit = async values => {
+        const res = response();
+        await WebHookController.callWebhook({ body: { apiKey: "test", hookId, result: { ...result, ...values } } }, res);
+        return res.code;
+    };
+    assert.equal(await submit({ slot: "08:59" }), 422);
+    assert.equal(await submit({ color: "Green" }), 422);
+    assert.equal(await submit({ days: ["Mon", "Wed"] }), 422);
+    assert.equal(request.mock.callCount(), 0);
+    assert.equal(await submit(), 200);
+    assert.deepEqual(request.mock.calls[0].arguments[0].data, { items: [{ color: "Blue", days: ["Mon", "Tue"], stamp: "user value" }] });
+    hook.payload_format = "form_data";
+    hook.is_mapped = false;
+    assert.equal(await submit(), 200);
+    assert.equal(request.mock.calls[1].arguments[0].data.get("notes"), "");
+});

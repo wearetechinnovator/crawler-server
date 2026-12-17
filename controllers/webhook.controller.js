@@ -6,108 +6,214 @@ const mongoose = require("mongoose");
 const eventEmitter = require('../events/event');
 const { fileTypeFromBuffer } = require("file-type");
 const { ChatGroq } = require("@langchain/groq");
-const { requestWebhook } = require("../utils/safeWebhookRequest");
+const { requestWebhook, parseWebhookUrl } = require("../utils/safeWebhookRequest");
+const { validateHeaderName, validateHeaderValue } = require("node:http");
 
 
+
+const nonBlank = value => typeof value === "string" && value.trim().length > 0;
+
+// The form stores one option per line, including in older single-element arrays.
+const choices = field => [field.set_of_value].flat().filter(nonBlank)
+    .flatMap(value => value.split(/\r?\n/)).filter(nonBlank);
+
+function validateHeader(name, value) {
+    if (!nonBlank(name) || !nonBlank(value)) throw new ApiError(400, "Header name and value are required.");
+    try {
+        validateHeaderName(name);
+        validateHeaderValue(name, value);
+    } catch {
+        throw new ApiError(400, "Invalid webhook header.");
+    }
+}
+
+function webhookSettings(body) {
+    const {
+        webhook_name, description, status, webhook_url, http_method, payload_format,
+        authentication_type, secret_token, signature_header_name, payload, header = [],
+        form_flow, is_mapped = false, user_raw_payload, mapped_json
+    } = body;
+
+    if (!nonBlank(webhook_name) || !nonBlank(webhook_url) || !nonBlank(description)) {
+        throw new ApiError(400, "Webhook name, description and URL are required.");
+    }
+    try {
+        parseWebhookUrl(webhook_url);
+    } catch {
+        throw new ApiError(400, "Enter a valid HTTPS webhook URL without credentials or a custom port.");
+    }
+
+    if (authentication_type === "signature") validateHeader(signature_header_name, secret_token);
+    if (authentication_type === "bearer_token") {
+        validateHeader("Authorization", nonBlank(secret_token) && secret_token.trim().replace(/^Bearer(?:\s+|$)/i, ""));
+    }
+    if (!Array.isArray(header)) throw new ApiError(400, "Invalid webhook headers.");
+    const names = new Set();
+    for (const h of header) {
+        validateHeader(h?.header_name, h?.header_value);
+        const name = h.header_name.toLowerCase();
+        if (names.has(name)) throw new ApiError(400, "Header names must be unique.");
+        names.add(name);
+    }
+
+    if (!Array.isArray(payload) || !payload.length) {
+        throw new ApiError(400, "At least one payload field is required.");
+    }
+    const fields = new Set();
+    for (const field of payload) {
+        if (!nonBlank(field?.field_name) || !nonBlank(field.field_label) || !nonBlank(field.placeholder)) {
+            throw new ApiError(400, "Each field requires a name, label and placeholder.");
+        }
+        if (fields.has(field.field_name)) throw new ApiError(400, "Field names must be unique.");
+        fields.add(field.field_name);
+
+        if (["select", "radio", "checkbox", "multi-select"].includes(field.type) && !choices(field).length) {
+            throw new ApiError(400, "At least one option is required.");
+        }
+        if (field.type === "time" && field.min_time && field.max_time && field.min_time > field.max_time) {
+            throw new ApiError(400, "Minimum time cannot exceed maximum time.");
+        }
+        if (["date", "date-time"].includes(field.type) && field.min_date && field.max_date &&
+            new Date(field.min_date) > new Date(field.max_date)) {
+            throw new ApiError(400, "Minimum date cannot exceed maximum date.");
+        }
+        if (["text", "number"].includes(field.type)) {
+            const min = Number(field.min_len || 0);
+            const max = Number(field.max_len || Number.MAX_SAFE_INTEGER);
+            if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || max < 1 || min > max) {
+                throw new ApiError(400, "Invalid minimum or maximum length.");
+            }
+        }
+        if (field.type === "file" && field.file_size && !(Number(field.file_size) > 0)) {
+            throw new ApiError(400, "Enter a valid file size.");
+        }
+    }
+
+    if (is_mapped) {
+        if (payload_format === "form_data") throw new ApiError(400, "Mapping requires JSON.");
+        buildMappedPayload(body, {}, fields);
+    }
+    return {
+        webhook_name: webhook_name.trim(), description, status, webhook_url: webhook_url.trim(),
+        http_method, payload_format, authentication_type, secret_token, signature_header_name,
+        payload, header, form_flow, is_mapped,
+        user_raw_payload: is_mapped ? user_raw_payload : "",
+        mapped_json: is_mapped ? mapped_json : ""
+    };
+}
+
+function localDateTime(date) {
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 19);
+}
+
+function mappingValue(field, result, names) {
+    if (field.is_empty || !field.map_with) return "";
+    if (field.is_field || !["other", "timestamp"].includes(field.map_with)) {
+        if (!names.has(field.map_with)) throw new ApiError(400, "Unknown mapped field.");
+        return Object.hasOwn(result, field.map_with) ? result[field.map_with] : "";
+    }
+    if (field.map_with === "other") return field.default_value;
+
+    const now = new Date();
+    switch (field.default_value) {
+        case "time": return now.toTimeString().split(" ")[0];
+        case "iso": return now.toISOString();
+        case "datetime-local": return localDateTime(now);
+        default: return now.toISOString().slice(0, 10);
+    }
+}
+
+// The editor stores one row per node in depth-first order. Use the original
+// structure so array indices and literal dots in keys survive the round trip.
+function buildMappedPayload(hook, result, names) {
+    let root, mapping;
+    try {
+        root = JSON.parse(hook.user_raw_payload);
+        mapping = JSON.parse(hook.mapped_json);
+    } catch {
+        throw new ApiError(400, "Invalid JSON mapping.");
+    }
+    if (!root || typeof root !== "object" || !Array.isArray(mapping) || !mapping.length) {
+        throw new ApiError(400, "Invalid JSON mapping.");
+    }
+
+    let index = 0;
+    function visit(container) {
+        for (const [key, value] of Object.entries(container)) {
+            const field = mapping[index++];
+            if (!field || typeof field.field_name !== "string" || ["__proto__", "constructor", "prototype"].includes(key)) {
+                throw new ApiError(400, "Invalid JSON mapping.");
+            }
+            if (value !== null && typeof value === "object") {
+                visit(value);
+            } else {
+                container[key] = mappingValue(field, result, names);
+            }
+        }
+    }
+    visit(root);
+    if (index !== mapping.length) throw new ApiError(400, "Invalid JSON mapping.");
+    return root;
+}
 
 class WebHookController {
     static async addHook(req, res) {
-        const {
-            webhook_name, description, status, webhook_url, http_method, payload_format,
-            authentication_type, secret_token, signature_header_name, payload, header,
-            propertyId, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
-            is_mapped, user_raw_payload, mapped_json
-        } = req.body;
+        const { propertyId } = req.body;
 
-        const data = req.data; // from auth middleware;
+        if (!mongoose.isObjectIdOrHexString(propertyId))
+            throw new ApiError(400, "Invalid property id.");
 
-        if (!webhook_name || !webhook_url || !propertyId || (authentication_type === "signature" && !signature_header_name)) {
-            throw new ApiError(400, "required fields are empty");
-        }
-
-        if (!payload || payload.length === 0) {
-            throw new ApiError(400, "At least one payload is required");
-        }
-
-
-        // Check existance;
-        const property = await propertyModel.exists({ _id: propertyId, user_id: data.id, is_del: false });
-        if (!property) throw new ApiError(404, "Property not found.");
-        const isExist = await webhookModel.findOne({ webhook_name, property_id: propertyId, is_del: false });
-
-        if (isExist) {
-            throw new ApiError(409, "Webhook already exist");
-        }
-
-
-        // Insert Data
-        const insert = await webhookModel.create({
-            user_id: data.id, property_id: propertyId,
-            webhook_name, description, status, webhook_url, http_method, payload_format,
-            authentication_type, secret_token, signature_header_name, payload, header, form_flow,
-            is_mapped, user_raw_payload, mapped_json
-        })
-
-        if (!insert) {
-            throw new ApiError(500, "Webhook creation failed!");
-        }
-
-        return res.status(200).json({
-            msg: 'Webhook create successfully',
-            data: insert
+        const settings = webhookSettings(req.body);
+        const property = await propertyModel.exists({
+            _id: propertyId, user_id: req.data.id, is_del: false
         });
+
+        if (!property)
+            throw new ApiError(404, "Property not found.");
+
+        const duplicate = await webhookModel.exists({
+            webhook_name: settings.webhook_name, property_id: propertyId, is_del: false
+        });
+
+        if (duplicate)
+            throw new ApiError(409, "Webhook already exists.");
+
+        const insert = await webhookModel.create({
+            user_id: req.data.id, property_id: propertyId, ...settings
+        });
+
+        return res.status(200).json({ msg: "Webhook created successfully", data: insert });
     }
 
     static async updateHook(req, res) {
-        const {
-            webhook_name, description, status, webhook_url, http_method, payload_format,
-            authentication_type, secret_token, signature_header_name, payload, header,
-            id, form_flow, file_type, file_size, min_date, max_date, max_len, min_len,
-            is_mapped, user_raw_payload, mapped_json
-        } = req.body;
+        const { id, propertyId } = req.body;
 
-        const data = req.data; // from auth middleware;
+        if (!mongoose.isObjectIdOrHexString(id))
+            throw new ApiError(400, "Invalid webhook id.");
 
-        if (!id || !webhook_name || !webhook_url || (authentication_type === "signature" && !signature_header_name)) {
-            throw new ApiError(400, "required fields are empty");
+        const filter = { _id: id, user_id: req.data.id, is_del: false };
+        const hook = await webhookModel.findOne(filter);
+        if (!hook || (propertyId && String(hook.property_id) !== propertyId)) {
+            throw new ApiError(404, "Webhook not found.");
         }
 
-        if (!payload || payload.length === 0) {
-            throw new ApiError(400, "At least one payload is required");
-        }
-
-
-        // Check existance;
-        const hook = await webhookModel.findOne({ _id: id, user_id: data.id, is_del: false });
-        if (!hook) throw new ApiError(404, "Webhook not found.");
-        const isExist = await webhookModel.findOne({
-            property_id: hook.property_id, webhook_name,
-            _id: {
-                $ne: id,
-            },
-            is_del: false
+        const settings = webhookSettings(req.body);
+        const duplicate = await webhookModel.exists({
+            property_id: hook.property_id,
+            webhook_name: settings.webhook_name,
+            _id: { $ne: id }, is_del: false
         });
 
-        if (isExist) {
-            throw new ApiError(409, "Webhook already exist");
-        }
+        if (duplicate)
+            throw new ApiError(409, "Webhook already exists.");
+
+        const update = await webhookModel.updateOne(filter, { $set: settings }, { runValidators: true });
+        if (!update.matchedCount)
+            throw new ApiError(404, "Webhook not found.");
 
 
-        // Update Data
-        const update = await webhookModel.updateOne({ _id: id, user_id: data.id }, {
-            $set: {
-                webhook_name, description, status, webhook_url, http_method, payload_format, authentication_type,
-                secret_token, signature_header_name, payload, header, form_flow, is_mapped,
-                ...(!is_mapped ? { user_raw_payload: "" } : { user_raw_payload: user_raw_payload }),
-                ...(!is_mapped ? { mapped_json: "" } : { mapped_json: mapped_json }),
-            }
-        })
-
-        if (update.matchedCount === 0) {
-            throw new ApiError(500, "Webhook not update");
-        }
-
-        return res.status(200).json({ msg: "Webhook update successfully" });
+        return res.status(200).json({ msg: "Webhook updated successfully" });
     }
 
     static async getAllHook(req, res) {
@@ -120,10 +226,23 @@ class WebHookController {
         }
 
         if (propertyId) {
+            if (!mongoose.isObjectIdOrHexString(propertyId)) throw new ApiError(400, "Invalid property id.");
             filterData.property_id = propertyId;
         }
 
-        const webhooks = await webhookModel.find(filterData).sort({ _id: -1 });
+        const webhooks = await webhookModel.find(filterData)
+            .select("property_id webhook_name webhook_url status")
+            .sort({ _id: -1 }).lean();
+
+        // The admin dashboard plots all deliveries, while recent activity is paginated.
+        if (!propertyId && webhooks.length) {
+            const totals = await webhookLogModel.aggregate([
+                { $match: { user_id: new mongoose.Types.ObjectId(data.id), webhook_id: { $in: webhooks.map(h => h._id) } } },
+                { $group: { _id: "$webhook_id", count: { $sum: 1 } } }
+            ]);
+            const counts = new Map(totals.map(row => [String(row._id), row.count]));
+            for (const hook of webhooks) hook.deliveryCount = counts.get(String(hook._id)) ?? 0;
+        }
 
         return res.status(200).json({ data: webhooks });
     }
@@ -132,16 +251,21 @@ class WebHookController {
         const { id } = req.params;
         const data = req.data; // from auth middleware;
 
-        if (!id) {
-            throw new ApiError(401, "Invalid id")
-        }
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid webhook id.");
 
         const webhook = await webhookModel.findOne({
             _id: id,
             is_del: false,
             user_id: data.id
-        })
+        }).lean();
 
+        if (!webhook) throw new ApiError(404, "Webhook not found.");
+        // HTML datetime-local values were parsed in the server's local time on save.
+        for (const field of webhook.payload) {
+            if (field.type !== "date-time") continue;
+            if (field.min_date) field.min_date = localDateTime(field.min_date);
+            if (field.max_date) field.max_date = localDateTime(field.max_date);
+        }
         return res.status(200).json({ data: webhook });
     }
 
@@ -149,41 +273,44 @@ class WebHookController {
         const { id } = req.params;
         const data = req.data; // from auth middleware;
 
-        if (!id) {
-            throw new ApiError(401, "Invalid id")
-        }
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid webhook id.");
 
-        const webhook = await webhookModel.updateOne({ _id: id, user_id: data.id }, {
+        const webhook = await webhookModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
             $set: {
                 is_del: true
             }
         })
 
         if (webhook.modifiedCount === 0) {
-            throw new ApiError(500, "Webhook not delete");
+            throw new ApiError(404, "Webhook not found.");
         }
 
         return res.status(200).json({
-            msg: "Webhook delete successfully"
+            msg: "Webhook deleted successfully"
         });
     }
 
     static async getAllLog(req, res) {
         const { propertyId, date } = req.query;
 
-        const page = req.query?.page || 1;
-        const limit = req.query?.limit || 10;
-        const skip = (Number(page) - 1) * Number(limit);
+        const page = Number(req.query.page ?? 1);
+        const limit = Number(req.query.limit ?? 10);
+        if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1) {
+            throw new ApiError(400, "Invalid page or limit.");
+        }
+        const skip = (page - 1) * limit;
 
         const data = req.data; // from auth middleware;
 
         const filterData = { user_id: data.id }
 
         if (propertyId) {
+            if (!mongoose.isObjectIdOrHexString(propertyId)) throw new ApiError(400, "Invalid property id.");
             filterData.property_id = propertyId;
         }
 
         if (date) {
+            if (Number.isNaN(Date.parse(date))) throw new ApiError(400, "Invalid date.");
             filterData.createdAt = {
                 $gte: new Date(date),
                 $lt: new Date(new Date(date).getTime() + 24 * 60 * 60 * 1000)
@@ -204,52 +331,37 @@ class WebHookController {
         const { propertyId } = req.query;
         const data = req.data; // from auth middleware;
 
-        if (!propertyId) {
-            throw new ApiError(401, "Property id is required.")
-        }
-
-        /**
-       * Report::
-       * 1. Total Active Hooks
-       * 2. Total Delivery
-       * 3. Total Successfully Delivery
-       * 4. Fail Delivery
-       */
-
-        // Get All Active Webhooks;
-        const hooks = await webhookModel.find({
-            property_id: propertyId,
-            status: 'true',
-            is_del: false,
-            user_id: data.id
-        })
-
-        // Get all logs
-        const hookLogs = await webhookLogModel.find({
-            property_id: propertyId,
-            user_id: data.id
-        })
+        if (!mongoose.isObjectIdOrHexString(propertyId)) 
+            throw new ApiError(400, "Invalid property id.");
 
 
-        let { totalDelivery, successDelivery, failDelivery } = hookLogs.reduce((acc, i) => {
-            if (i.status) acc.successDelivery += 1;
-            if (!i.status) acc.failDelivery += 1;
-            acc.totalDelivery += 1;
-
-            return acc;
-        }, { totalDelivery: 0, successDelivery: 0, failDelivery: 0 })
-
-
-        let activeHooks = hooks.length;
+        const filter = { property_id: propertyId, user_id: data.id };
+        const [activeHooks, totals] = await Promise.all([
+            webhookModel.countDocuments({ ...filter, status: "true", is_del: false }),
+            webhookLogModel.aggregate([
+                {
+                    $match: {
+                        property_id: new mongoose.Types.ObjectId(propertyId),
+                        user_id: new mongoose.Types.ObjectId(data.id)
+                    }
+                },
+                {
+                    $group: {
+                        _id: null,
+                        totalDelivery: { $sum: 1 },
+                        successDelivery: { $sum: { $cond: ["$status", 1, 0] } }
+                    }
+                }
+            ])
+        ]);
+        const { totalDelivery = 0, successDelivery = 0 } = totals[0] || {};
+        const failDelivery = totalDelivery - successDelivery;
 
         const successPercentage = totalDelivery
             ? Math.round((successDelivery / totalDelivery) * 100)
             : 0;
 
-        const failPercentage = totalDelivery
-            ? Math.round((failDelivery / totalDelivery) * 100)
-            : 0;
-
+        const failPercentage = totalDelivery ? 100 - successPercentage : 0;
 
         return res.status(200).json({
             totalDelivery,
@@ -301,83 +413,6 @@ class WebHookController {
             let body;
             const payload = hook.payload || [];
 
-            const mappedJson = hook.is_mapped
-                ? JSON.parse(hook.mapped_json || "[]")
-                : [];
-
-            const buildNestedJson = (fields) => {
-                const finalReturnData = Object.create(null);
-
-                for (const field of fields) {
-                    const path = field.field_name.split(".");
-                    if (path.some(key => ["__proto__", "constructor", "prototype"].includes(key))) {
-                        throw new ApiError(422, "Invalid mapped field name.");
-                    }
-                    let current = finalReturnData;
-
-                    path.forEach((key, index) => {
-                        const isLast = index === path.length - 1;
-
-                        if (isLast) {
-                            if (field.type === "object") {
-                                if (!Object.hasOwn(current, key)) {
-                                    current[key] = {};
-                                }
-                            } else if (field.type === "array") {
-                                if (!Object.hasOwn(current, key)) {
-                                    current[key] = [];
-                                }
-                            } else {
-                                let value;
-                                if (field.is_empty) {
-                                    value = "";
-                                }
-                                else if (field.map_with === "other") {
-                                    value = field.default_value;
-                                }
-                                else if (field.map_with === "timestamp") {
-                                    let timestamp;
-
-                                    if (field.default_value === "date") {
-                                        timestamp = new Date().toISOString().split("T")[0];
-
-                                    } else if (field.default_value === "time") {
-                                        timestamp = new Date().toTimeString().split(" ")[0];
-
-                                    } else if (field.default_value === "datetime-local") {
-                                        const now = new Date();
-                                        const pad = (num) => String(num).padStart(2, "0");
-                                        timestamp =
-                                            `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
-                                            `T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
-                                    } else if (field.default_value === "iso") {
-                                        timestamp = new Date().toISOString();
-                                    }
-
-                                    value = timestamp;
-                                }
-                                else {
-                                    value = result[field.map_with]
-                                }
-
-                                current[key] = value;
-                            }
-                        } else {
-                            if (!Object.hasOwn(current, key)) {
-                                current[key] = {};
-                            }
-
-                            current = current[key];
-                        }
-                    });
-                }
-
-                return finalReturnData;
-            };
-
-            const finalMapJson = buildNestedJson(mappedJson);
-
             // #region ----Hook validation----
             if (!payload || payload.length < 1) {
                 return res.status(422).json({ err: "Invalid data" });
@@ -402,6 +437,10 @@ class WebHookController {
                 switch (f.type) {
                     case "text":
                     case "number":
+                        if (f.type === "number" && (!["number", "string"].includes(typeof value) ||
+                            !String(value).trim() || !Number.isFinite(Number(value)))) {
+                            return res.status(422).json({ err: "Invalid number" });
+                        }
                         if (f.max_len && String(value).length > Number(f.max_len)) {
                             return res.status(422).json({
                                 err: `${f.field_label} must not exceed ${f.max_len} characters`
@@ -455,6 +494,9 @@ class WebHookController {
                     }
 
                     case "time":
+                        if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+                            return res.status(422).json({ err: "Invalid time" });
+                        }
                         if (f.min_time && value < f.min_time) {
                             return res.status(422).json({
                                 err: `${f.field_label} must be after ${f.min_time}`
@@ -470,7 +512,7 @@ class WebHookController {
 
                     case "select":
                     case "radio":
-                        if (f.set_of_value?.length && !f.set_of_value.includes(value)) {
+                        if (!choices(f).includes(value)) {
                             return res.status(422).json({ err: `Invalid ${f.field_label}` });
                         }
 
@@ -482,14 +524,9 @@ class WebHookController {
                             return res.status(422).json({ err: `${f.field_label} must be an array` });
                         }
 
-                        if (f.set_of_value?.length) {
-                            const invalid = value.find((v) => !f.set_of_value.includes(v));
-
-                            if (invalid) {
-                                return res.status(422).json({
-                                    err: `${invalid} is not a valid ${f.field_label}`
-                                });
-                            }
+                        const options = choices(f);
+                        if (value.some(v => !options.includes(v))) {
+                            return res.status(422).json({ err: `Invalid ${f.field_label}` });
                         }
                         break;
 
@@ -577,7 +614,7 @@ class WebHookController {
 
             //Authentication
             if (hook.authentication_type === "bearer_token") {
-                headers["Authorization"] = `Bearer ${hook.secret_token.replace(/^Bearer\s+/i, "")}`;
+                headers["Authorization"] = `Bearer ${hook.secret_token.trim().replace(/^Bearer\s+/i, "")}`;
             }
 
             if (hook.authentication_type === "signature") {
@@ -589,7 +626,7 @@ class WebHookController {
                 let value;
                 let filename;
 
-                if (result[field.field_name] !== undefined) {
+                if (Object.hasOwn(result, field.field_name)) {
                     value = result[field.field_name];
                     filename = result[`${field.field_name}_name`]
                 } else {
@@ -612,7 +649,7 @@ class WebHookController {
 
                         body.append(field.field_name, new Blob([buffer], { type: mimeType }), filename || "file");
                     } else {
-                        body.append(field.field_name, value);
+                        body.append(field.field_name, value ?? "");
                     }
 
                 }
@@ -634,7 +671,7 @@ class WebHookController {
                 url: hook.webhook_url,
                 method: hook.http_method,
                 headers,
-                data: hook.is_mapped ? finalMapJson : body
+                data: hook.is_mapped ? buildMappedPayload(hook, result, new Set(payload.map(f => f.field_name))) : body
             }).catch(error => {
                 const status = ["ECONNABORTED", "ETIMEDOUT"].includes(error.code) ? 504 : 502;
                 eventEmitter.emit("webhook.executed", { hook, response: { status, data: { status } } });

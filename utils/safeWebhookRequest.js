@@ -14,7 +14,7 @@ const isPublicAddress = (address) => {
     }
 };
 
-const resolvePublicWebhookTarget = async (target, lookup = dns.lookup) => {
+const parseWebhookUrl = target => {
     let url;
 
     try {
@@ -37,6 +37,11 @@ const resolvePublicWebhookTarget = async (target, lookup = dns.lookup) => {
         throw new Error("Webhook destination is too long");
     }
 
+    return url;
+};
+
+const resolvePublicWebhookTarget = async (target, lookup = dns.lookup) => {
+    const url = parseWebhookUrl(target);
     const hostname = normalizeHostname(url.hostname);
     let addresses;
 
@@ -85,6 +90,7 @@ const requestWebhook = async ({ url, method, headers = {}, data }) => {
 
 module.exports = {
     isPublicAddress,
+    parseWebhookUrl,
     requestWebhook,
     resolvePublicWebhookTarget
 };
