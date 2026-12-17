@@ -81,10 +81,11 @@ class Crawler {
         }
     }
 
-    normalizeUrl(url) {
+    normalizeUrl(url, base) {
         try {
-            const parsed = new URL(url);
-            parsed.hash = "";
+            const parsed = new URL(url, base);
+            // HashRouter paths are distinct pages. Section anchors share a document.
+            if (!/^#!?\//.test(parsed.hash)) parsed.hash = "";
             return parsed.href === parsed.origin + "/" ? parsed.origin : parsed.href;
         } catch {
             return null;
@@ -177,7 +178,9 @@ class Crawler {
         this.checkDocument(page.url(), response);
         await this.waitForContent(page);
         this.checkDocument(page.url(), response);
-        return response;
+        const links = await this.discoverLinks(page, response, url === this.startUrl);
+        this.checkDocument(page.url(), response);
+        return { response, links };
     }
 
     async waitForContent(page) {
@@ -195,6 +198,40 @@ class Crawler {
 
         await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
         await page.waitForTimeout(1000);
+    }
+
+    async discoverLinks(page, response, isStartPage) {
+        const links = new Set();
+        const current = this.normalizeUrl(page.url());
+        const collect = (hrefs, base) => {
+            for (const href of hrefs) {
+                const url = this.normalizeUrl(href, base);
+                if (url && url !== current && !this.scheduled.has(url) && this.isValidUrl(url)) {
+                    links.add(url);
+                }
+            }
+        };
+        const readLinks = async () => {
+            collect(await page.$$eval("a[href], area[href]", nodes => nodes.map(a => a.href)));
+        };
+        await readLinks();
+
+        if (isStartPage && this.maxPages > 1 && !links.size) {
+            // Hydration can replace server-rendered navigation with a temporary shell.
+            const html = await response.text().catch(() => "");
+            if (html) {
+                const $ = cheerio.load(html);
+                const base = this.normalizeUrl($("base[href]").first().attr("href") || "", response.url());
+                collect($("a[href], area[href]").map((_, el) => $(el).attr("href")).get(), base || response.url());
+            }
+
+            // A React shell can show text before its internal links arrive.
+            for (let attempt = 0; !links.size && attempt < 8; attempt++) {
+                await page.waitForTimeout(500);
+                await readLinks();
+            }
+        }
+        return links;
     }
 
     chunkText(text, url) {
@@ -261,7 +298,7 @@ class Crawler {
         const page = await this.context.newPage();
 
         try {
-            const response = await this.loadPage(page, url);
+            const { response, links } = await this.loadPage(page, url);
             const title = await page.title();
             if (browserCheckTitle.test(title)) throw new Error("Browser check did not complete");
             const favicon = await page.evaluate(() => {
@@ -308,17 +345,19 @@ class Crawler {
                 time: time
             });
 
-            const links = await page.$$eval("a", (elements) => elements.map((a) => a.href).filter(Boolean));
-
-            for (const link of links) {
+            let queued = 0;
+            for (const normalized of links) {
                 if (this.visited.size + this.queue.size >= this.maxPages) break;
-                const normalized = this.normalizeUrl(link);
-                if (normalized && this.isValidUrl(normalized) && !this.scheduled.has(normalized)) {
+                if (!this.scheduled.has(normalized)) {
                     this.scheduled.add(normalized);
+                    queued++;
                     this.queue.add(() =>
                         this.crawlPage(normalized)
                     ).catch(error => console.error("Page failed", error.message));
                 }
+            }
+            if (url === this.startUrl) {
+                console.log(`[crawl] ${this.host} -> ${new URL(finalUrl).host}, found ${links.size} internal links, queued ${queued}, limit ${this.maxPages}`);
             }
         } catch (err) {
             if (url === this.startUrl && !this.allUrls.length) {

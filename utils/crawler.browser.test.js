@@ -5,8 +5,8 @@ const Crawler = require("../service/Crawler.service");
 const startUrl = "https://example.org";
 
 // Serve all requests locally in Playwright, including the same-URL reload.
-function createCrawler(respond) {
-    const crawler = new Crawler({ startUrl, maxPages: 2 });
+function createCrawler(respond, options = {}) {
+    const crawler = new Crawler({ startUrl, maxPages: 2, ...options });
     const init = crawler.init.bind(crawler);
     crawler.init = async () => {
         await init();
@@ -54,4 +54,46 @@ test("crawler reports a real HTTP failure even when a subrequest succeeds", asyn
     } : { contentType: "application/javascript", body: "void 0" });
     await assert.rejects(crawler.start(), /Failed to crawl https:\/\/example\.org: HTTP 403/);
     assert.equal(crawler.finalChunks.length, 0);
+});
+
+test("a visible homepage with only section anchors waits for the blog and follows all five articles", async () => {
+    const articles = Array.from({ length: 5 }, (_, i) => "/blog/post-" + i);
+    const crawler = createCrawler(path => {
+        if (path === "/") return {
+            body: `<main>Portfolio <a href="/">Home</a><a href="/#about">About</a>
+                <a href="https://outside.example/blog">External</a></main>
+                <script>setTimeout(() => {
+                    document.querySelector("main").insertAdjacentHTML("beforeend", '<a href="/blog">Blog</a>');
+                }, 1800)</script>`
+        };
+        if (path === "/blog") return {
+            body: articles.map(slug => `<a href="${slug}">Article</a>`).join("")
+        };
+        return { body: `<main>${path}</main><a href="/blog">All articles</a>` };
+    }, { maxPages: 10, concurrency: 5 });
+    const result = await crawler.start();
+    assert.deepEqual(result.urls.map(p => p.url).sort(), ["", "/blog", ...articles].map(path => startUrl + path));
+    assert.equal(new Set(result.chunks.map(c => c.meta.url)).size, 7);
+});
+
+test("homepage recovers a server-rendered link removed during hydration and respects the page limit", async () => {
+    const crawler = createCrawler(path => {
+        if (path !== "/") return { body: "<main>Article list</main>" };
+        return { body: `<main>Portfolio</main>
+            <nav><a href="/#contact">Contact</a><a href="https://other.example">External</a>
+            <a href="https://[bad">Broken</a><a href="/blog">Blog</a><a href="/extra">Extra</a></nav>
+            <script>document.querySelector('nav').remove()</script>` };
+    });
+    const result = await crawler.start();
+    assert.deepEqual(result.urls.map(p => p.url), [startUrl, startUrl + "/blog"]);
+});
+
+test("hash routes load separately while section anchors stay on the same page", async () => {
+    const crawler = createCrawler(() => ({
+        body: `<main>Home <a href="#contact">Contact</a><a href="#/blog">Blog</a></main>
+            <script>if (location.hash === "#/blog") document.querySelector("main").textContent = "Article list"</script>`
+    }));
+    const result = await crawler.start();
+    assert.equal(result.chunks[1].meta.url, startUrl + "/#/blog");
+    assert.equal(result.chunks[1].content, "Article list");
 });
