@@ -4,7 +4,6 @@ const ApiError = require("../utils/ApiError");
 const Qdrantclient = require("../db/qdrant");
 const userModel = require("../models/user.model");
 const { default: mongoose } = require("mongoose");
-const propertyModel = require("../models/property.model");
 const ownedProperty = require("../utils/ownedProperty");
 const { VERIFICATION_FILE } = require("../utils/Constant");
 const { websiteVerification } = require('../service/websiteVerification');
@@ -92,6 +91,7 @@ class KnowledgeSourceController {
         const userData = await userModel.findById(data.id);
         if (!userData) throw new ApiError(404, "User not found");
         await Qdrantclient.delete(userData.vector_collection_name, {
+            wait: true,
             filter: {
                 must: [
                     { key: "metadata.propertyId", match: { value: String(propertyId) } },
@@ -112,9 +112,9 @@ class KnowledgeSourceController {
         const data = req.data; // from auth middleware;
         const id = req.params.id;
 
-        // First check property exists and belongs to the user
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid source ID");
         const knowledgeSource = await knowledgeSourceModel.findOne({
-            _id: id, user_id: data.id
+            _id: id, user_id: data.id, type: "website"
         });
 
 
@@ -130,8 +130,8 @@ class KnowledgeSourceController {
         const { sourceId } = req.body;
         const data = req.data; // from auth middleware; 
 
-        if (!sourceId) {
-            throw new ApiError(400, "Source id is required.");
+        if (!mongoose.isObjectIdOrHexString(sourceId)) {
+            throw new ApiError(400, "Invalid source ID");
         }
 
         const knowledgeSource = await knowledgeSourceModel.findOne({
@@ -144,14 +144,14 @@ class KnowledgeSourceController {
         }
 
         await ownedProperty(knowledgeSource.property_id, data.id);
-        const isVerify = await websiteVerification({ sourceId });
+        const isVerify = await websiteVerification(knowledgeSource);
 
-        if (isVerify.verify === false) {
-            throw new ApiError(401, isVerify.msg);
+        if (!isVerify) {
+            throw new ApiError(422, "Website verification failed. Check the verification file.");
         }
 
         // Change verify status
-        await knowledgeSourceModel.updateOne({ _id: sourceId }, {
+        await knowledgeSourceModel.updateOne({ _id: sourceId, user_id: data.id }, {
             $set: {
                 is_verified: true
             }

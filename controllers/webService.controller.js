@@ -37,6 +37,20 @@ function parseHistory(history) {
 }
 
 class WebServiceController {
+    static async crawlStatus(req, res) {
+        const { propertyId } = req.query;
+        const { sourceId } = req.params;
+        await ownedProperty(propertyId, req.data.id);
+        if (!isObjectIdOrHexString(sourceId)) throw new ApiError(400, "Invalid source ID");
+
+        const source = await knowledgeSourceModel.findOne({
+            _id: sourceId, property_id: propertyId, user_id: req.data.id
+        }).select("is_crawled name");
+        if (!source) throw new ApiError(404, "Knowledge source not found");
+
+        return res.status(200).json({ data: source });
+    }
+
     static async crawl(req, res) {
         const { propertyId, maxPages, type = "website", sourceId, manualContent } = req.body;
         const userId = req.data.id;
@@ -50,7 +64,10 @@ class WebServiceController {
         let source;
 
         if (type === "website") {
-            if (!isObjectIdOrHexString(sourceId)) 
+            if (maxPages !== undefined && (!Number.isSafeInteger(maxPages) || maxPages < 1)) {
+                throw new ApiError(400, "Invalid page limit");
+            }
+            if (!isObjectIdOrHexString(sourceId))
                 throw new ApiError(400, "Invalid source ID");
 
             const filter = { _id: sourceId, user_id: userId, property_id: propertyId, type };
@@ -138,7 +155,7 @@ class WebServiceController {
 
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
-            dtype: "q8"
+            pretrainedOptions: { dtype: "fp32" }
         });
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
@@ -260,7 +277,7 @@ class WebServiceController {
 
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
-            dtype: "q8"
+            pretrainedOptions: { dtype: "fp32" }
         });
 
 

@@ -7,6 +7,7 @@ const saveImage = require("../utils/managedImage");
 const ownedProperty = require("../utils/ownedProperty");
 const crypto = require("crypto");
 const Qdrantclient = require("../db/qdrant");
+const { ensureCrawlIndexes } = require("../service/crawlIndex");
 
 
 class UserController {
@@ -41,23 +42,7 @@ class UserController {
             }
         })
 
-        // Index propertyId for filter data;
-        await Promise.all([
-            Qdrantclient.createPayloadIndex(collectionName, {
-                field_name: "metadata.propertyId",
-                field_schema: "keyword"
-            }),
-
-            Qdrantclient.createPayloadIndex(collectionName, {
-                field_name: "metadata.type",
-                field_schema: "keyword"
-            }),
-
-            Qdrantclient.createPayloadIndex(collectionName, {
-                field_name: "metadata.knowledgeId",
-                field_schema: "keyword"
-            })
-        ]);
+        await ensureCrawlIndexes(Qdrantclient, collectionName);
 
 
         const user = await userModel.create({

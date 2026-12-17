@@ -8,7 +8,7 @@ const { initializeSocket } = require("../socket/socket");
 const httpServer = createServer();
 
 
-initializeSocket(httpServer);
+initializeSocket(httpServer, "crawl");
 
 
 

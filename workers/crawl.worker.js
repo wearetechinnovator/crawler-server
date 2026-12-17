@@ -1,8 +1,7 @@
 const { Worker } = require("bullmq");
 const redis = require("../db/redis"); // Redis Connection;
 const Qdrantclient = require("../db/qdrant");
-const { randomUUID } = require("node:crypto");
-const { QdrantVectorStore } = require("@langchain/qdrant");
+const { indexChunks } = require("../service/crawlIndex");
 const { HuggingFaceTransformersEmbeddings } = require("@langchain/community/embeddings/huggingface_transformers");
 const Crawler = require("../service/Crawler.service");
 const { getIO } = require("../socket/socket");
@@ -78,43 +77,11 @@ const worker = new Worker("crawler", async (job) => {
             }));
         }
 
-        /*Convert chunks to documents*/
-        const crawlId = randomUUID();
-        const docs = finalChunks.filter(chunk => chunk.content?.trim()).map((chunk) => ({
-            pageContent: chunk.content,
-            metadata: {
-                ...chunk.meta,
-                propertyId: data.propertyId.toString(),
-                type: data.type,
-                knowledgeId: String(data.knowledgeId),
-                crawlId
-            }
-        }));
-
-        if (!docs.length) throw new Error("No content was extracted");
         const embeddings = new HuggingFaceTransformersEmbeddings({
             model: "Xenova/all-MiniLM-L6-v2",
-            dtype: "q8"
+            pretrainedOptions: { dtype: "fp32" }
         });
-
-        // Keep the previous crawl available until the replacement is indexed.
-        await QdrantVectorStore.fromDocuments(docs, embeddings, {
-            client: Qdrantclient,
-            collectionName: data.vectorCollectionName
-        });
-
-        if (data.type === "website") {
-            await Qdrantclient.delete(data.vectorCollectionName, {
-                filter: {
-                    must: [
-                        { key: "metadata.propertyId", match: { value: String(data.propertyId) } },
-                        { key: "metadata.type", match: { value: "website" } },
-                        { key: "metadata.knowledgeId", match: { value: String(data.knowledgeId) } }
-                    ],
-                    must_not: [{ key: "metadata.crawlId", match: { value: crawlId } }]
-                }
-            });
-        }
+        await indexChunks(Qdrantclient, data, finalChunks, embeddings);
 
         success = true;
     } finally {
@@ -138,5 +105,5 @@ worker.on('completed', job => {
 });
 
 worker.on('failed', (job, err) => {
-    console.log(`${job?.id} has failed with ${err.message}`);
+    console.error(`${job?.id} has failed with ${err.data?.status?.error || err.message}`);
 });

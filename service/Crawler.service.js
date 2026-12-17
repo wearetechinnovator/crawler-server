@@ -3,16 +3,24 @@ const cheerio = require("cheerio");
 const crypto = require("crypto");
 const PQueue = require("p-queue").default;
 const { getIO } = require("../socket/socket");
+const { isWwwRedirect } = require("../utils/websiteUrl");
+
+const browserCheckTitle = /^(checking your browser\b|just a moment\s*\.*$|performing security verification\b)/i;
+const loadingText = /^loading[\s.\u2026]*$/i;
 
 class Crawler {
     constructor(options = {}) {
         this.propertyId = options.propertyId;
         this.sourceId = options.sourceId;
 
-        this.startUrl = options.startUrl;
+        this.startUrl = this.normalizeUrl(options.startUrl);
         this.host = new URL(this.startUrl).host;
+        this.canonicalOrigin = null;
 
-        this.maxPages = options.maxPages || 100;
+        this.maxPages = options.maxPages ?? 100;
+        if (!Number.isSafeInteger(this.maxPages) || this.maxPages < 1) {
+            throw new RangeError("Invalid page limit");
+        }
 
         this.chunkSize = options.chunkSize ?? 1200;
         this.chunkOverlap = options.chunkOverlap ?? 200;
@@ -22,6 +30,7 @@ class Crawler {
         }
 
         this.visited = new Set();
+        this.scheduled = new Set([this.startUrl]);
 
         this.queue = new PQueue({
             concurrency: options.concurrency || 3
@@ -39,17 +48,22 @@ class Crawler {
     }
 
     async init() {
-        this.browser = await chromium.launch({
-            headless: true,
-            executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined
-        });
+        const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+        try {
+            this.browser = await chromium.launch({ headless: true, executablePath });
+        } catch (err) {
+            if (executablePath || !err.message.includes("Executable doesn't exist")) throw err;
+            // Use installed Chrome if the Playwright browser isn't installed.
+            this.browser = await chromium.launch({ headless: true, channel: "chrome" });
+        }
 
-        this.context = await this.browser.newContext();
+        this.context = await this.browser.newContext({ serviceWorkers: "block" });
 
         await this.context.route("**/*", async (route) => {
             const resourceType = route.request().resourceType();
 
-            if (["image","stylesheet", "font","media"].includes(resourceType)) {
+            if (["image", "stylesheet", "font", "media"].includes(resourceType) ||
+                (resourceType === "document" && !this.isValidUrl(route.request().url()))) {
                 await route.abort();
             } else {
                 await route.continue();
@@ -71,7 +85,7 @@ class Crawler {
         try {
             const parsed = new URL(url);
             parsed.hash = "";
-            return parsed.toString().replace(/\/$/, "");
+            return parsed.href === parsed.origin + "/" ? parsed.origin : parsed.href;
         } catch {
             return null;
         }
@@ -80,7 +94,8 @@ class Crawler {
     isValidUrl(url) {
         try {
             const parsed = new URL(url);
-            if (parsed.host !== this.host) {
+            if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password ||
+                (parsed.host !== this.host && parsed.origin !== this.canonicalOrigin)) {
                 return false;
             }
 
@@ -104,26 +119,82 @@ class Crawler {
         $("script").remove();
         $("style").remove();
         $("noscript").remove();
+        $("br, p, div, li, td, th, h1, h2, h3, h4, h5, h6, section, article").after(" ");
 
-        return $("body")
+        const text = $("body")
             .text()
             .replace(/\s+/g, " ")
             .trim();
+        return loadingText.test(text) ? "" : text;
     }
 
-    async autoScroll(page) {
-        try {
-            await page.evaluate(() => {
-                window.scrollTo(
-                    0,
-                    document.body.scrollHeight
-                );
-            });
-
-            await page.waitForTimeout(1000);
-        } catch {
-            //
+    acceptCanonicalRedirect(request) {
+        // Trust a www alias only when the verified start URL actually redirects there.
+        const source = new URL(this.startUrl);
+        const target = new URL(request.url());
+        if (!isWwwRedirect(source, target)) return;
+        let previous = request.redirectedFrom();
+        if (!previous) return;
+        while (previous) {
+            const hop = new URL(previous.url());
+            if (!this.isValidUrl(hop.href) && !isWwwRedirect(source, hop)) return;
+            if (!previous.redirectedFrom() && this.normalizeUrl(hop.href) !== this.startUrl) return;
+            previous = previous.redirectedFrom();
         }
+        this.canonicalOrigin = target.origin;
+    }
+
+    checkDocument(url, response) {
+        if (!this.isValidUrl(url)) throw new Error("Page left the verified website");
+        if (!response) throw new Error("No HTTP response received");
+        if (!response.ok()) throw new Error(`HTTP ${response.status()} ${response.statusText()}`);
+    }
+
+    async loadPage(page, url) {
+        // A browser check can reload the same URL with a different HTTP status.
+        let response;
+        page.on("response", res => {
+            if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) {
+                response = res;
+            }
+        });
+        const initial = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        if (url === this.startUrl && initial) this.acceptCanonicalRedirect(initial.request());
+        if (!this.isValidUrl(page.url())) throw new Error("Page redirected outside the verified website");
+
+        if (browserCheckTitle.test(await page.title())) {
+            try {
+                await page.waitForFunction(
+                    check => document.readyState !== "loading" && !check.test(document.title),
+                    browserCheckTitle, { timeout: 15000, polling: 200 }
+                );
+            } catch (err) {
+                if (err.name !== "TimeoutError") throw err;
+                throw new Error(`Browser check did not complete (HTTP ${response?.status()})`);
+            }
+        }
+
+        this.checkDocument(page.url(), response);
+        await this.waitForContent(page);
+        this.checkDocument(page.url(), response);
+        return response;
+    }
+
+    async waitForContent(page) {
+        // Client-rendered pages can still be empty at DOMContentLoaded.
+        try {
+            await page.waitForFunction(loading => {
+                const root = document.querySelector("main") || document.querySelector("#root, #__next") || document.body;
+                const text = root?.innerText?.trim();
+                return text && !loading.test(text);
+            }, loadingText, { timeout: 10000, polling: 200 });
+        } catch (err) {
+            if (err.name !== "TimeoutError") throw err;
+            // A page with no main text can still link to other pages.
+        }
+
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        await page.waitForTimeout(1000);
     }
 
     chunkText(text, url) {
@@ -190,14 +261,9 @@ class Crawler {
         const page = await this.context.newPage();
 
         try {
-            const response = await page.goto(url, {
-                waitUntil: "domcontentloaded",
-                timeout: 30000
-            });
-
-
-            if (!response?.ok()) throw new Error("Page did not load successfully");
+            const response = await this.loadPage(page, url);
             const title = await page.title();
+            if (browserCheckTitle.test(title)) throw new Error("Browser check did not complete");
             const favicon = await page.evaluate(() => {
                 const icon =
                     document.querySelector('link[rel="icon"]') ||
@@ -212,25 +278,24 @@ class Crawler {
                     propertyId: this.propertyId,
                     name: "siteInfo",
                     data: {
-                        title, favicon
+                        title, favicon, status: response.status(),
+                        contentType: response.headers()["content-type"]?.split(";")[0]
                     }
                 })
 
                 this.siteInfoSend = true;
             }
 
-
-            console.log("Page title", title);
-            console.log("Page favicon", favicon);
-
-            await this.autoScroll(page);
-
+            const finalUrl = this.normalizeUrl(page.url());
+            if (!this.isValidUrl(finalUrl)) throw new Error("Page left the verified website");
+            this.scheduled.add(finalUrl);
             const html = await page.content();
+            if (this.allUrls.some(page => page.url === finalUrl)) return;
 
             const text = this.extractText(html);
 
             if (text) {
-                const pageChunks = this.chunkText(text, url);
+                const pageChunks = this.chunkText(text, finalUrl);
                 this.finalChunks.push(
                     ...pageChunks
                 );
@@ -239,21 +304,26 @@ class Crawler {
             const time = Date.now() - startTime;
 
             this.allUrls.push({
-                url: url,
+                url: finalUrl,
                 time: time
             });
 
             const links = await page.$$eval("a", (elements) => elements.map((a) => a.href).filter(Boolean));
 
             for (const link of links) {
+                if (this.visited.size + this.queue.size >= this.maxPages) break;
                 const normalized = this.normalizeUrl(link);
-                if (normalized && this.isValidUrl(normalized) && !this.visited.has(normalized)) {
+                if (normalized && this.isValidUrl(normalized) && !this.scheduled.has(normalized)) {
+                    this.scheduled.add(normalized);
                     this.queue.add(() =>
                         this.crawlPage(normalized)
                     ).catch(error => console.error("Page failed", error.message));
                 }
             }
         } catch (err) {
+            if (url === this.startUrl && !this.allUrls.length) {
+                throw new Error(`Failed to crawl ${url}: ${err.message}`, { cause: err });
+            }
             console.error(`Failed: ${url}`, err.message);
         } finally {
             await page.close();
@@ -269,13 +339,13 @@ class Crawler {
 
             await this.queue.onIdle();
 
-            console.log(`Crawled ${this.visited.size} pages`);
+            console.log(`Crawled ${this.allUrls.length} pages`);
 
             console.log(`Generated ${this.finalChunks.length} chunks`);
 
             return {
                 chunks: this.finalChunks,
-                count: this.visited.size,
+                count: this.allUrls.length,
                 urls: this.allUrls
             };
         } finally {

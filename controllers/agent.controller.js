@@ -163,22 +163,28 @@ class AgentController {
             throw new ApiError(409, "This agent already exist.");
         }
 
+        const active = status === true || status === "true";
         const update = await agentModel.updateOne({ _id: id, user_id: data.id, property_id: propertyId }, {
             $set: {
                 name, email: email.trim(), phone, address,
-                status: status === true || status === "true"
-            }
+                status: active
+            },
+            ...(!active && { $inc: { sessionVersion: 1 } })
         })
 
         if (update.modifiedCount === 0) {
             throw new ApiError(500, "Data not update yet, Something went wrong!");
+        }
+        if (!active) {
+            getIO().to(agentRoom(id)).emit("agent:signed_out");
+            getIO().in(agentRoom(id)).disconnectSockets(true);
         }
 
         return res.status(200).json({
             msg: 'Agent update successfully',
             data: {
                 name, email: email.trim(), phone, address,
-                _id: id, status: status === true || status === "true"
+                _id: id, status: active
             }
         })
 
@@ -194,9 +200,11 @@ class AgentController {
             _id: id
         })
 
-        if (!remove) {
-            throw new ApiError(500, "Agent not delete yet, Something went wrong!")
+        if (!remove.deletedCount) {
+            throw new ApiError(404, "Agent not found")
         }
+        getIO().to(agentRoom(id)).emit("agent:signed_out");
+        getIO().in(agentRoom(id)).disconnectSockets(true);
 
         return res.status(200).json({ msg: 'Agent delete successfully' })
     }

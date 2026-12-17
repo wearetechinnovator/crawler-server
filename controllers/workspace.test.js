@@ -86,6 +86,10 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         await assert.rejects(Knowledge.deleteSource({ ...foreign, body: { propertyId, sourceId } }, reply), { status: 404 });
         await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 401 });
         await Source.updateOne({ _id: sourceId }, { is_verified: true });
+        const status = data => Web.crawlStatus({ data, query: { propertyId }, params: { sourceId } }, reply);
+        await assert.rejects(status(foreign.data), { status: 404 });
+        await assert.rejects(Web.crawl(request({ sourceId, maxPages: -1 }), reply), { status: 400 });
+        assert.equal((await status(data)).data.is_crawled, "pending");
         await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 503 });
         assert.equal((await Source.findById(sourceId)).is_crawled, "failed");
         enqueue.mock.mockImplementation(async () => {});
@@ -94,7 +98,9 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         assert.equal(attempts.find(r => r.status === "rejected").reason.status, 409);
         await assert.rejects(Knowledge.deleteSource(request({ sourceId }), reply), { status: 409 });
         assert.equal(removeVectors.mock.callCount(), 0);
+        assert.equal((await status(data)).data.is_crawled, "crawling");
         await recordCrawl(true, { userId: data.id, propertyId, knowledgeId: sourceId, crawledUrl: ["url"] });
+        assert.equal((await status(data)).data.is_crawled, "crawled");
         await recordCrawl(false, { userId: data.id, propertyId, knowledgeId: sourceId, crawledUrl: [] });
         const failed = await Source.findById(sourceId).lean();
         assert.equal(failed.is_crawled, "failed");

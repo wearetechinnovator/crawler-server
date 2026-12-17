@@ -1,6 +1,7 @@
 const fs = require("fs/promises");
 const path = require("path");
 const { fileTypeFromBuffer } = require("file-type");
+const { CFB } = require("xlsx");
 const crypto = require("crypto");
 
 
@@ -42,7 +43,9 @@ const saveFile = async (base64Data, type, allowFormat, filename) => {
                 }
 
                 // For binary Excel files, verify actual detected extension
-                if (extension !== "csv" && detected.ext !== extension) {
+                const legacyExcel = extension === "xls" && detected.ext === "cfb" &&
+                    CFB.read(buffer, { type: "buffer" }).FileIndex.some(entry => ["Workbook", "Book"].includes(entry.name));
+                if (extension !== "csv" && detected.ext !== extension && !legacyExcel) {
                     return {
                         success: false,
                         err: "File extension does not match file content."

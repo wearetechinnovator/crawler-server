@@ -8,6 +8,10 @@ router
     .post(authMiddleware, WebServiceController.crawl);
 
 router
+    .route("/crawl/:sourceId")
+    .get(authMiddleware, WebServiceController.crawlStatus);
+
+router
     .route("/query")
     .post(authMiddleware, WebServiceController.query);
 
