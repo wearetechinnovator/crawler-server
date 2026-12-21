@@ -318,10 +318,10 @@ class WebHookController {
         }
 
         const logs = await webhookLogModel.find(filterData)
-            .populate('webhook_id', 'webhook_name')
+            .populate({ path: 'webhook_id', select: 'webhook_name', match: { user_id: data.id } })
             .skip(skip)
             .limit(limit)
-            .sort({ _id: -1 })
+            .sort({ createdAt: -1, _id: -1 })
 
 
         return res.status(200).json({ data: logs });

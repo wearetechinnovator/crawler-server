@@ -1,4 +1,5 @@
-const ApiError = require("../utils/ApiError");
+const ownedProperty = require("../utils/ownedProperty");
+const webhookModel = require("../models/webhook.model");
 const propertyModel = require("../models/property.model");
 const userModel = require("../models/user.model");
 const conversationModel = require("../models/conversation.model");
@@ -10,92 +11,79 @@ const { generateEmbedding } = require("../utils/generateEmbeding");
 
 class ReportController {
     static async dashboardTotalCards(req, res) {
-        const data = req.data; // from auth middleware;
-        const { propertyId } = req.query;
+        const userId = new mongoose.Types.ObjectId(req.data.id);
+        const property = await ownedProperty(req.query.propertyId, req.data.id);
+        const filter = { user_id: userId, property_id: property._id };
 
-
-        // Get all logs
-        const hookLogs = await webhookLogModel.find({
-            user_id: new mongoose.Types.ObjectId(data.id),
-            property_id: new mongoose.Types.ObjectId(propertyId)
-        })
-
-
-        let { totalDelivery, successDelivery, failDelivery } = hookLogs.reduce((acc, i) => {
-            if (i.status) acc.successDelivery += 1;
-            if (!i.status) acc.failDelivery += 1;
-            acc.totalDelivery += 1;
-
-            return acc;
-        }, { totalDelivery: 0, successDelivery: 0, failDelivery: 0 })
-
-        const successPercentage = totalDelivery
-            ? Math.round((successDelivery / totalDelivery) * 100)
-            : 0;
-
-
-
-        // Get active properties and conversation sessions for this property.
-        const [properties, conversationCount] = await Promise.all([
-            propertyModel.countDocuments({
-                user_id: new mongoose.Types.ObjectId(data.id),
-                is_del: false,
-            }),
-
+        const [activeProperty, conversations, deliveries, crawls] = await Promise.all([
+            propertyModel.countDocuments({ user_id: userId, is_del: false }),
             conversationModel.aggregate([
-                {
-                    $match: {
-                        user_id: new mongoose.Types.ObjectId(data.id),
-                        property_id: new mongoose.Types.ObjectId(propertyId),
-                        chat_id: { $ne: "chat_bot" }
-                    }
-                },
+                { $match: { ...filter, chat_id: { $ne: "chat_bot" } } },
                 { $count: "totalConversations" }
+            ]),
+            webhookLogModel.aggregate([
+                { $match: filter },
+                {
+                    $group: {
+                        _id: null,
+                        total: { $sum: 1 },
+                        success: { $sum: { $cond: ["$status", 1, 0] } }
+                    }
+                }
+            ]),
+            crawlLogModel.aggregate([
+                { $match: filter },
+                { $group: { _id: null, total: { $sum: 1 }, latest: { $max: "$createdAt" } } }
             ])
-        ])
+        ]);
 
-        // Get Total Crawl;
-        const crawlLog = await crawlLogModel.find({
-            user_id: new mongoose.Types.ObjectId(data.id),
-            property_id: new mongoose.Types.ObjectId(propertyId)
-        })
-
-        const lastCrawl = await crawlLogModel.findOne({
-            user_id: data.id,
-            property_id: new mongoose.Types.ObjectId(propertyId)
-        }).sort({ createdAt: -1 });
-
-        let lastCrawlAgo = null;
-
-        if (lastCrawl) {
-            const diff = Date.now() - new Date(lastCrawl.createdAt).getTime();
-
-            const minutes = Math.floor(diff / (1000 * 60));
-            const hours = Math.floor(diff / (1000 * 60 * 60));
-            const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-
-            if (days > 0) {
-                lastCrawlAgo = `${days} day${days > 1 ? "s" : ""} ago`;
-            } else if (hours > 0) {
-                lastCrawlAgo = `${hours} hour${hours > 1 ? "s" : ""} ago`;
-            } else {
-                lastCrawlAgo = `${minutes} minute${minutes > 1 ? "s" : ""} ago`;
-            }
+        const { total = 0, success = 0 } = deliveries[0] || {};
+        const latest = crawls[0]?.latest;
+        let lastCrawlTime = null;
+        if (latest) {
+            const minutes = Math.floor((Date.now() - latest.getTime()) / 60000);
+            const unit = minutes >= 1440 ? "day" : minutes >= 60 ? "hour" : "minute";
+            const value = Math.floor(minutes / (unit === "day" ? 1440 : unit === "hour" ? 60 : 1));
+            lastCrawlTime = minutes < 1 ? "just now" : `${value} ${unit}${value === 1 ? "" : "s"} ago`;
         }
 
-
-
         return res.status(200).json({
-            activeProperty: properties,
-            conversation: conversationCount[0]?.totalConversations || 0,
-            webhookSuccessRate: successPercentage,
-            totalWebhookDelivery: totalDelivery,
-            successDelivery: successDelivery,
-            failDelivery: failDelivery,
-            totalCrawl: crawlLog.length || 0,
-            lastCrawlTime: lastCrawlAgo
-        })
+            activeProperty,
+            conversation: conversations[0]?.totalConversations || 0,
+            webhookSuccessRate: total ? Math.round(success * 100 / total) : 0,
+            totalWebhookDelivery: total,
+            successDelivery: success,
+            failDelivery: total - success,
+            totalCrawl: crawls[0]?.total || 0,
+            lastCrawlTime
+        });
+    }
 
+    static async webhookDeliveries(req, res) {
+        const user_id = new mongoose.Types.ObjectId(req.data.id);
+        const properties = await propertyModel.distinct("_id", { user_id, is_del: false });
+
+        // Use the property recorded at delivery time, including deliveries of retired hooks.
+        const totals = await webhookLogModel.aggregate([
+            { $match: { user_id, property_id: { $in: properties } } },
+            {
+                $group: {
+                    _id: { property: "$property_id", hook: "$webhook_id" },
+                    count: { $sum: 1 }
+                }
+            }
+        ]);
+        const hooks = await webhookModel.find({
+            user_id, _id: { $in: totals.map(row => row._id.hook) }
+        }).select("webhook_name").lean();
+        const names = new Map(hooks.map(hook => [String(hook._id), hook.webhook_name]));
+
+        const data = totals.map(({ _id, count }) => ({
+            property_id: _id.property,
+            webhook_name: names.get(String(_id.hook)) || "Unknown webhook",
+            deliveryCount: count
+        }));
+        return res.status(200).json({ data });
     }
 
     static async popularQuries(req, res) {
@@ -109,110 +97,75 @@ class ReportController {
             return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
         }
 
-        function groupQueries(messages, threshold = 0.70) {
-            const groups = [];
-
-            for (const message of messages) {
-                let best = null, bestScore = 0;
-
-                // pick the BEST matching group, not the first one
-                for (const group of groups) {
-                    const score = cosineSimilarity(message.embedding, group.embedding);
-                    if (score > bestScore) { bestScore = score; best = group; }
-                }
-
-                if (best && bestScore >= threshold) {
-                    // move centroid toward the new member
-                    best.embedding = best.embedding.map(
-                        (v, i) => (v * best.count + message.embedding[i]) / (best.count + 1)
-                    );
-                    best.count++;
-                    best.queries.push(message.content);
-                } else {
-                    groups.push({
-                        question: message.content,
-                        embedding: [...message.embedding],
-                        count: 1,
-                        queries: [message.content]
-                    });
-                }
-            }
-
-            return groups.sort((a, b) => b.count - a.count);
+        const user_id = new mongoose.Types.ObjectId(req.data.id);
+        let propertyId;
+        if (req.query.propertyId !== undefined) {
+            const property = await ownedProperty(req.query.propertyId, req.data.id);
+            propertyId = property._id;
+        } else {
+            const user = await userModel.findById(user_id).select("selected_property");
+            const properties = await propertyModel.distinct("_id", { user_id, is_del: false });
+            propertyId = properties.find(id => String(id) === user?.selected_property) || properties[0];
+            if (!propertyId) return res.status(200).json({ data: [] });
         }
-        
-        try {
-            const data = req.data;
 
-            // 1. Get user's properties;
-            const properties = await propertyModel.find({
-                is_del: false,
-                user_id: new mongoose.Types.ObjectId(data.id)
-            }).select("_id");
+        const messages = await conversationModel.aggregate([
+            { $match: { user_id, property_id: propertyId, chat_id: { $ne: "chat_bot" } } },
+            { $unwind: "$messages" },
+            { $match: { "messages.role": "user", "messages.content": { $type: "string" } } },
+            { $project: { content: { $trim: { input: "$messages.content" } } } },
+            { $group: { _id: "$content", count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } }
+        ]);
 
-            if (!properties.length) {
-                return res.status(404).json({ message: "No property found", data: [] });
-            }
-
-            // 2. Validate selected property
-            const userData = await userModel.findById(data.id).select("selected_property");
-
-            const selectedProperty = properties.find(
-                p => p._id.toString() === userData?.selected_property?.toString()
-            );
-
-            const propertyId = selectedProperty ? selectedProperty._id : properties[0]._id;
-
-            // 3. Get user messages
-            const conversations = await conversationModel.aggregate([
-                { $match: { property_id: propertyId, chat_id: { $ne: "chat_bot" } } },
-                { $unwind: "$messages" },
-                {
-                    $match: {
-                        "messages.role": "user",
-                        "messages.content": { $type: "string", $nin: ["", null] }
-                    }
-                },
-                {
-                    $project: {
-                        _id: "$messages._id",
-                        conversation_id: "$_id",
-                        content: "$messages.content",
-                        createdAt: "$messages.createdAt",
-                        property_id: "$property_id"
-                    }
-                }
-            ]);
-
-            // 4. Filter unnecessary messages
-            const filteredMessages = conversations.filter(message => {
-                const content = message.content.trim();
-                if (content.length < 5) return false;
-                return !/^(hi+|hello+|hey+|thanks|thank you|ok+|bye+)$/i.test(content);
-            });
-
-            // 5. Generate embeddings (same input_type for all messages)
-            const embeddedMessages = [];
-            for (const message of filteredMessages) {
-                const embedding = await generateEmbedding(message.content);
-                embeddedMessages.push({ ...message, embedding });
-            }
-
-            // 6. Group similar queries
-            const popularQueries = groupQueries(embeddedMessages, 0.70);
-
-            // 7. Remove embeddings before sending response
-            const result = popularQueries.map(({ embedding, ...group }) => ({
-                ...group,
-                queries: [...new Set(group.queries)]
-            }));
-
-            return res.status(200).json({ data: result });
-
-        } catch (error) {
-            console.error("Popular Queries Error:", error);
-            return res.status(500).json({ message: "Something went wrong" });
+        // Count repeated questions once per occurrence, but embed each distinct text only once.
+        const questions = new Map();
+        for (const { _id: content, count } of messages) {
+            if (!content || /^(hi+|hello+|hey+|thanks|thank you|ok+|bye+)[.!?]*$/i.test(content)) continue;
+            const key = content.toLowerCase().replace(/\s+/g, " ");
+            const item = questions.get(key) || { question: content, count: 0, queries: [] };
+            item.count += count;
+            item.queries.push(content);
+            questions.set(key, item);
         }
+
+        const ranked = [...questions.values()].sort((a, b) => b.count - a.count);
+        if (ranked.length < 2) return res.status(200).json({ data: ranked });
+
+        const groups = [];
+        for (const item of ranked) {
+            let embedding;
+            try {
+                embedding = await generateEmbedding(item.question);
+            } catch (error) {
+                console.warn("Query grouping unavailable:", error.message);
+                return res.status(200).json({ data: ranked, grouping: "exact" });
+            }
+
+            let best = null, bestScore = 0;
+            for (const group of groups) {
+                const score = cosineSimilarity(embedding, group.embedding);
+                if (score > bestScore) {
+                    best = group;
+                    bestScore = score;
+                }
+            }
+
+            if (best && bestScore >= 0.70) {
+                const total = best.count + item.count;
+                best.embedding = best.embedding.map((v, i) =>
+                    (v * best.count + embedding[i] * item.count) / total
+                );
+                best.count = total;
+                best.queries.push(...item.queries);
+            } else {
+                groups.push({ ...item, queries: [...item.queries], embedding });
+            }
+        }
+
+        const result = groups.sort((a, b) => b.count - a.count)
+            .map(({ question, queries, count }) => ({ question, queries, count }));
+        return res.status(200).json({ data: result });
     }
 
     static async conversationTrande(req, res) {
@@ -241,13 +194,9 @@ class ReportController {
             }
         ]);
 
-        const trandeData = conversationCounts.reduce((acc, item) => {
-            acc[item._id.toString()] = item.count;
-            return acc;
-        }, {});
-
-
-        return res.status(200).json({ data: trandeData })
+        const counts = new Map(conversationCounts.map(row => [String(row._id), row.count]));
+        const dataByProperty = Object.fromEntries(properties.map(p => [p._id, counts.get(String(p._id)) || 0]));
+        return res.status(200).json({ data: dataByProperty });
 
     }
 }

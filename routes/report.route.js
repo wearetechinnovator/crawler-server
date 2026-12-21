@@ -9,6 +9,10 @@ router
     .get(authMiddleware, ReportController.dashboardTotalCards);
 
 router
+    .route("/webhook-deliveries")
+    .get(authMiddleware, ReportController.webhookDeliveries);
+
+router
     .route("/get-popular-quires")
     .get(authMiddleware, ReportController.popularQuries);
 

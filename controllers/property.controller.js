@@ -99,6 +99,7 @@ class PropertyController {
                     pipeline: [
                         {
                             $match: {
+                                user_id: new mongoose.Types.ObjectId(data.id),
                                 $expr: {
                                     $eq: ["$property_id", "$$propertyId"]
                                 }
@@ -106,9 +107,11 @@ class PropertyController {
                         },
                         {
                             $sort: {
-                                createdAt: -1
+                                createdAt: -1,
+                                _id: -1
                             }
                         },
+                        { $limit: 1 },
                         {
                             $group: {
                                 _id: "$property_id",
