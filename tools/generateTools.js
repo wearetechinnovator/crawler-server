@@ -37,7 +37,8 @@ const generateTools = async ({ propertyId, handoff }) => {
     const agentTool = tool(
         async () => {
             handoff.requested = true;
-            if (!(await onlineAgents(io, propertyId)).length) return "No human agents are currently available.";
+            if (!(await onlineAgents(io, propertyId)).length) 
+                return "No human agents are currently available.";
 
             return "Human agent connection request has been initiated.";
         },

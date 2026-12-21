@@ -1,7 +1,7 @@
 module.exports = {
     VERIFICATION_FILE: 'crawlbot-ai.json',
     DEFAULT_PROMPT: `
-        Hay your name is Quanto Bot Ai and You are a helpful AI assistant.
+        Hay your name is Echo Ai and You are a helpful AI assistant.
 
         Rules:
         1. Answer questions naturally and conversationally.

@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const PQueue = require("p-queue").default;
 const { getIO } = require("../socket/socket");
 const { isWwwRedirect } = require("../utils/websiteUrl");
+const { DEFAULT_CRAWL_PAGES, isValidPageLimit } = require("../utils/crawlPageLimit");
 
 const browserCheckTitle = /^(checking your browser\b|just a moment\s*\.*$|performing security verification\b)/i;
 const loadingText = /^loading[\s.\u2026]*$/i;
@@ -17,8 +18,8 @@ class Crawler {
         this.host = new URL(this.startUrl).host;
         this.canonicalOrigin = null;
 
-        this.maxPages = options.maxPages ?? 500;
-        if (!Number.isSafeInteger(this.maxPages) || this.maxPages < 1) {
+        this.maxPages = options.maxPages === undefined ? DEFAULT_CRAWL_PAGES : options.maxPages;
+        if (!isValidPageLimit(this.maxPages)) {
             throw new RangeError("Invalid page limit");
         }
 

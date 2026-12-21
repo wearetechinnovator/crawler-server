@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { DEFAULT_CRAWL_PAGES, isValidPageLimit } = require("../utils/crawlPageLimit");
 
 
 const knowledgeSourceSchema = new mongoose.Schema({
@@ -20,6 +21,13 @@ const knowledgeSourceSchema = new mongoose.Schema({
     last_crawl: Date,
     crawled_url: [],
     secure_key: String,
+    max_page: {
+        type: Number,
+        default() {
+            return this.type === "website" ? DEFAULT_CRAWL_PAGES : undefined;
+        },
+        validate: { validator: isValidPageLimit, message: "Invalid page limit" }
+    },
     is_crawled: {
         enum: ['pending', 'crawling', 'crawled', 'failed'],
         type: String,

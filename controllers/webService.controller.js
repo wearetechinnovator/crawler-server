@@ -15,6 +15,7 @@ const { generateTools } = require("../tools/generateTools");
 const { saveExchange } = require("../service/liveChat");
 const { getIO } = require("../socket/socket");
 const { addJob } = require("../queues/crawl.queue");
+const { isValidPageLimit } = require("../utils/crawlPageLimit");
 const { saveFile } = require("../utils/saveFile");
 const generatePrompt = require("../utils/generatePrompt");
 
@@ -40,40 +41,52 @@ class WebServiceController {
     static async crawlStatus(req, res) {
         const { propertyId } = req.query;
         const { sourceId } = req.params;
+
         await ownedProperty(propertyId, req.data.id);
-        if (!isObjectIdOrHexString(sourceId)) throw new ApiError(400, "Invalid source ID");
+
+        if (!isObjectIdOrHexString(sourceId))
+            throw new ApiError(400, "Invalid source ID");
 
         const source = await knowledgeSourceModel.findOne({
             _id: sourceId, property_id: propertyId, user_id: req.data.id
         }).select("is_crawled name");
-        if (!source) throw new ApiError(404, "Knowledge source not found");
+
+        if (!source)
+            throw new ApiError(404, "Knowledge source not found");
 
         return res.status(200).json({ data: source });
     }
 
     static async crawl(req, res) {
-        const { propertyId, maxPages, type = "website", sourceId, manualContent } = req.body;
+        const { propertyId, type = "website", sourceId, manualContent } = req.body;
         const userId = req.data.id;
 
         await ownedProperty(propertyId, userId);
 
         const user = await userModel.findById(userId);
-        if (!user) throw new ApiError(404, "User not found");
+        if (!user)
+            throw new ApiError(404, "User not found");
 
-        const job = { userId, propertyId, type, vectorCollectionName: user.vector_collection_name };
+        const job = {
+            userId, propertyId, type,
+            vectorCollectionName: user.vector_collection_name
+        };
         let source;
 
         if (type === "website") {
-            if (maxPages !== undefined && (!Number.isSafeInteger(maxPages) || maxPages < 1)) {
-                throw new ApiError(400, "Invalid page limit");
-            }
-            if (!isObjectIdOrHexString(sourceId))
-                throw new ApiError(400, "Invalid source ID");
+            if (!isObjectIdOrHexString(sourceId)) throw new ApiError(400, "Invalid source ID");
 
             const filter = { _id: sourceId, user_id: userId, property_id: propertyId, type };
             const website = await knowledgeSourceModel.findOne(filter);
-            if (!website) throw new ApiError(404, "Website not found");
-            if (!website.is_verified) throw new ApiError(401, "Website is unverified");
+
+            if (!website)
+                throw new ApiError(404, "Website not found");
+
+            if (!website.is_verified)
+                throw new ApiError(401, "Website is unverified");
+
+            if (!isValidPageLimit(website.max_page))
+                throw new ApiError(400, "Invalid saved page limit. Max pages must be a whole number of at least 1.");
 
             source = await knowledgeSourceModel.findOneAndUpdate(
                 { ...filter, is_verified: true, is_crawled: { $ne: "crawling" } },
@@ -81,32 +94,36 @@ class WebServiceController {
                 { returnDocument: "after" }
             );
 
-            if (!source) throw new ApiError(409, "Website crawl already in progress");
+            if (!source)
+                throw new ApiError(409, "Website crawl already in progress");
+
             job.url = source.name;
-            job.maxPages = maxPages;
+            job.maxPages = website.max_page;
         } else if (["pdf", "txt", "manual", "excel"].includes(type)) {
             const formats = { excel: ["xlsx", "csv", "xls"], pdf: ["pdf"], txt: ["txt"] };
             let { base64FileData, fileName } = req.body;
 
             if (type === "manual") {
-                if (typeof manualContent !== "string" || !manualContent.trim()) throw new ApiError(400, "Text is required");
+                if (typeof manualContent !== "string" || !manualContent.trim())
+                    throw new ApiError(400, "Text is required");
+
                 base64FileData = "data:text/plain;base64," + Buffer.from(manualContent).toString("base64");
                 fileName = fileName || "Manual text";
             }
 
-            if (typeof fileName !== "string" || !fileName.trim()) 
+            if (typeof fileName !== "string" || !fileName.trim())
                 throw new ApiError(400, "File name is required");
 
             const file = await saveFile(base64FileData, type, formats[type], fileName);
-            
-            if (!file.success) 
+
+            if (!file.success)
                 throw new ApiError(422, file.err);
-            
+
             job.filePath = file.file;
 
             try {
                 source = await knowledgeSourceModel.create({
-                    user_id: userId, property_id: propertyId, 
+                    user_id: userId, property_id: propertyId,
                     type, name: fileName, is_crawled: "crawling"
                 });
             } catch (error) {
@@ -121,9 +138,11 @@ class WebServiceController {
             await addJob({ ...job, knowledgeId: String(source._id) });
         } catch {
             if (job.filePath) await deleteFile(job.filePath);
+
             await knowledgeSourceModel.updateOne(
                 { _id: source._id, is_crawled: "crawling" }, { $set: { is_crawled: "failed" } }
             );
+
             throw new ApiError(503, "Could not schedule the crawl. Please try again.");
         }
 
@@ -395,11 +414,10 @@ class WebServiceController {
         const currentPage = Math.min(Number(page), totalPages);
         const skip = (currentPage - 1) * Number(limit);
 
-
-
         const conversationData = await conversationModel.find(conversationFilter)
             .skip(skip)
             .limit(Number(limit))
+            .sort({_id: 1})
             .populate("property_id");
 
         res.status(200).json({

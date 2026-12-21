@@ -8,12 +8,13 @@ const ownedProperty = require("../utils/ownedProperty");
 const { VERIFICATION_FILE } = require("../utils/Constant");
 const { websiteVerification } = require('../service/websiteVerification');
 const { sourceConditions } = require("../service/crawlIndex");
+const { isValidPageLimit } = require("../utils/crawlPageLimit");
 
 
 
 class KnowledgeSourceController {
     static async addKnowledge(req, res) {
-        const { propertyId, type, name } = req.body;
+        const { propertyId, type, name, max_page } = req.body;
         const data = req.data; // from auth middleware
 
         if (!propertyId || !type || !name) {
@@ -24,23 +25,39 @@ class KnowledgeSourceController {
         if (typeof name !== "string" || !name.trim() || !knowledgeSourceModel.schema.path("type").enumValues.includes(type)) {
             throw new ApiError(400, "Invalid source name or type");
         }
+
         let secure_key = null;
         let sourceName = name.trim();
+        let maxPages;
+
         if (type === "website") {
+            if (max_page !== undefined) {
+                // Older clients send the number input as a string.
+                maxPages = typeof max_page === "string" && /^\d+$/.test(max_page) ? Number(max_page) : max_page;
+                if (!isValidPageLimit(maxPages)) {
+                    throw new ApiError(400, "Max pages must be a whole number of at least 1.");
+                }
+            }
             let url;
+
             try {
                 url = new URL(sourceName);
             } catch {
                 throw new ApiError(400, "Invalid website URL");
             }
+
             if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
                 throw new ApiError(400, "Invalid website URL");
             }
+
             sourceName = url.origin;
             const existing = await knowledgeSourceModel.exists({
                 user_id: data.id, property_id: propertyId, type, name: sourceName
             });
-            if (existing) throw new ApiError(409, "Website already exists.");
+
+            if (existing)
+                throw new ApiError(409, "Website already exists.");
+
             secure_key = crypto.randomBytes(24).toString("hex");
         }
 
@@ -49,7 +66,8 @@ class KnowledgeSourceController {
             property_id: propertyId,
             name: sourceName,
             type,
-            secure_key
+            secure_key,
+            max_page: maxPages
         })
 
         if (!insert) {
@@ -67,15 +85,19 @@ class KnowledgeSourceController {
         const page = Number(req.query.page ?? 1);
         const limit = Number(req.query.limit ?? 10);
         const skip = (page - 1) * limit;
+
         if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 ||
             limit > 300 || !Number.isSafeInteger(skip)) {
             throw new ApiError(400, "Invalid page or limit");
         }
+
         const filter = { property_id: propertyId, user_id: data.id };
+
         const [sources, total] = await Promise.all([
             knowledgeSourceModel.find(filter).sort({ _id: -1 }).skip(skip).limit(limit),
             knowledgeSourceModel.countDocuments(filter)
         ]);
+
         return res.status(200).json({ data: sources, total });
     }
 
@@ -84,20 +106,31 @@ class KnowledgeSourceController {
         const data = req.data; // from auth middleware
 
         await ownedProperty(propertyId, data.id);
-        if (!mongoose.isObjectIdOrHexString(sourceId)) throw new ApiError(400, "Invalid source ID");
+
+        if (!mongoose.isObjectIdOrHexString(sourceId))
+            throw new ApiError(400, "Invalid source ID");
+
         const filter = { _id: sourceId, user_id: data.id, property_id: propertyId };
+
         const source = await knowledgeSourceModel.findOne(filter);
-        if (!source) throw new ApiError(404, "Knowledge source not found");
-        if (source.is_crawled === "crawling") throw new ApiError(409, "A crawl is in progress");
+        if (!source)
+            throw new ApiError(404, "Knowledge source not found");
+
+        if (source.is_crawled === "crawling")
+            throw new ApiError(409, "A crawl is in progress");
+
         const userData = await userModel.findById(data.id);
-        if (!userData) throw new ApiError(404, "User not found");
+        if (!userData)
+            throw new ApiError(404, "User not found");
+
         await Qdrantclient.delete(userData.vector_collection_name, {
             wait: true,
             filter: { must: sourceConditions(propertyId, source.type, sourceId) }
         });
 
         const deleted = await knowledgeSourceModel.deleteOne({ ...filter, is_crawled: { $ne: "crawling" } });
-        if (!deleted.deletedCount) throw new ApiError(409, "Source changed. Please refresh.");
+        if (!deleted.deletedCount)
+            throw new ApiError(409, "Source changed. Please refresh.");
 
         return res.status(200).json({ msg: "Knowledge Source delete successfully" });
 

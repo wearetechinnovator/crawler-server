@@ -39,7 +39,7 @@ const worker = new Worker("crawler", async (job) => {
             // Crawl the website
             const crawler = new Crawler({
                 startUrl: data.url,
-                maxPages: data.maxPages || 100,
+                maxPages: data.maxPages,
                 concurrency: 5,
                 chunkSize: 1500,
                 chunkOverlap: 300,

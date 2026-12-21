@@ -65,7 +65,15 @@ test("crawler preserves significant URL parts and restricts navigation to the we
     assert.equal(crawler.isValidUrl("https://other.org"), false);
     assert.equal(crawler.isValidUrl(startUrl + "page"), true);
     assert.equal(crawler.extractText("<h1>Hi</h1><p>Test<br>text</p>"), "Hi Test text");
-    assert.throws(() => new Crawler({ startUrl, maxPages: -1 }), RangeError);
+});
+
+test("crawler defaults to 500 pages only when no limit was provided", () => {
+    const startUrl = "https://example.org";
+    assert.equal(new Crawler({ startUrl }).maxPages, 500);
+    assert.equal(new Crawler({ startUrl, maxPages: 1 }).maxPages, 1);
+    for (const maxPages of [null, 0, -1, 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.throws(() => new Crawler({ startUrl, maxPages }), RangeError);
+    }
 });
 
 test("Excel uploads accept legacy workbooks and reject renamed files", async t => {

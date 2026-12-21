@@ -73,13 +73,26 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         await Properties.updatePropertySetting(request({ language: "English" }), reply);
     });
 
+    await t.test("website creation rejects invalid page limits before saving", async () => {
+        const name = "https://limit.example.org";
+        for (const max_page of ["", " ", null, 0, "0", -1, "2.5", 1.5, "abc", true, [1], Number.MAX_SAFE_INTEGER + 1]) {
+            await assert.rejects(Knowledge.addKnowledge(request({ name, type: "website", max_page }), reply),
+                { status: 400 });
+        }
+        assert.equal(await Source.countDocuments({ property_id: propertyId }), 0);
+    });
+
     await t.test("URLs, pagination, deletion and queue failures", async () => {
         const add = name => Knowledge.addKnowledge(request({ name, type: "website" }), reply);
         await assert.rejects(add("bad url"), { status: 400 });
-        const { data: site } = await add("https://example.org/path");
+        const { data: site } = await Knowledge.addKnowledge(request({
+            name: "https://example.org/path", type: "website", max_page: "7"
+        }), reply);
+        assert.equal(site.max_page, 7);
         const sourceId = String(site._id);
         await assert.rejects(add("https://example.org/other"), { status: 409 });
-        await add("https://example.net");
+        const { data: defaultSite } = await add("https://example.net");
+        assert.equal(defaultSite.max_page, 500);
         const list = await Knowledge.getSource({ data, query: { propertyId, page: 2, limit: 1 } }, reply);
         assert.equal(list.total, 2);
         assert.equal(String(list.data[0]._id), sourceId);
@@ -88,13 +101,19 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         await Source.updateOne({ _id: sourceId }, { is_verified: true });
         const status = data => Web.crawlStatus({ data, query: { propertyId }, params: { sourceId } }, reply);
         await assert.rejects(status(foreign.data), { status: 404 });
-        await assert.rejects(Web.crawl(request({ sourceId, maxPages: -1 }), reply), { status: 400 });
+        // A previously saved invalid limit must not leave the source stuck in "crawling".
+        await Source.updateOne({ _id: sourceId }, { max_page: 0 });
+        await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 400 });
+        assert.equal(enqueue.mock.callCount(), 0);
         assert.equal((await status(data)).data.is_crawled, "pending");
-        await assert.rejects(Web.crawl(request({ sourceId }), reply), { status: 503 });
+        await Source.updateOne({ _id: sourceId }, { max_page: 7 });
+        await assert.rejects(Web.crawl(request({ sourceId, maxPages: 99 }), reply), { status: 503 });
+        assert.equal(enqueue.mock.calls[0].arguments[0].maxPages, 7);
         assert.equal((await Source.findById(sourceId)).is_crawled, "failed");
         enqueue.mock.mockImplementation(async () => {});
         const attempts = await Promise.allSettled([Web.crawl(request({ sourceId }), reply), Web.crawl(request({ sourceId }), reply)]);
         assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
+        assert.equal(enqueue.mock.calls[1].arguments[0].maxPages, 7);
         assert.equal(attempts.find(r => r.status === "rejected").reason.status, 409);
         await assert.rejects(Knowledge.deleteSource(request({ sourceId }), reply), { status: 409 });
         assert.equal(removeVectors.mock.callCount(), 0);
