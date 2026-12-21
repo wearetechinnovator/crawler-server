@@ -155,7 +155,7 @@ const getSpeach4 = async (text) => {
     }
 
     try {
-        const apiKey = process.env.GEMINI_API_KEY || "AQ.Ab8RN6IPU6dIrMjnKSXyOdWLwTpQsOX8fndStMoQTid4h4jHAg";
+        const apiKey = process.env.GEMINI_API_KEY || "";
         const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
 
         const response = await fetch(url, {
