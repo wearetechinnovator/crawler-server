@@ -417,7 +417,7 @@ class WebServiceController {
         const conversationData = await conversationModel.find(conversationFilter)
             .skip(skip)
             .limit(Number(limit))
-            .sort({_id: 1})
+            .sort({_id: -1})
             .populate("property_id");
 
         res.status(200).json({
