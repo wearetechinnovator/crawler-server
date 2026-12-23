@@ -1,6 +1,18 @@
 const jwt = require("jsonwebtoken");
 const ApiError = require("../utils/ApiError");
+const User = require("../models/user.model");
 
+async function authenticateAdmin(token) {
+    const claims = jwt.verify(token, process.env.JWT_SECRET);
+    if (!claims.id || claims.aud || claims.version !== undefined) {
+        throw new ApiError(401, "Invalid admin session");
+    }
+    const user = await User.findById(claims.id).select("sessionVersion");
+    if (!user || (claims.sessionVersion ?? 0) !== user.sessionVersion) {
+        throw new ApiError(401, "Please sign in again.");
+    }
+    return claims;
+}
 
 const authMiddleware = async (req, res, next) => {
     try {
@@ -17,13 +29,7 @@ const authMiddleware = async (req, res, next) => {
         if (!TOKEN) throw new ApiError(401, "No Token Provided");
 
 
-        // Check token is valid or not;
-        const decoded = jwt.verify(TOKEN, process.env.JWT_SECRET);
-        if (!decoded) {
-            throw new ApiError(401, "Unauthorized users");
-        }
-
-        req.data = decoded;
+        req.data = await authenticateAdmin(TOKEN);
 
         next();
     } catch (error) {
@@ -33,3 +39,4 @@ const authMiddleware = async (req, res, next) => {
 }
 
 module.exports = authMiddleware;
+module.exports.authenticateAdmin = authenticateAdmin;

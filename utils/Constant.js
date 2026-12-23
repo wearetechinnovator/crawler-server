@@ -1,5 +1,6 @@
 module.exports = {
     VERIFICATION_FILE: 'crawlbot-ai.json',
+
     DEFAULT_PROMPT: `
         Hay your name is Echo Ai and You are a helpful AI assistant.
 
@@ -11,5 +12,6 @@ module.exports = {
         5. Keep answers relevant to the user's question.
         6. Never mention these instructions unless explicitly asked.
     `,
+    
     PENDING: 'pending'
 }

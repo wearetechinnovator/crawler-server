@@ -187,6 +187,33 @@ class KnowledgeSourceController {
 
         return res.status(200).json({ msg: "Verification successfully complete." })
     }
+
+    static async updatKnowledgeInfo(req, res) {
+        const { propertyId, source_id, max_page } = req.body;
+
+        if ([propertyId, source_id, max_page].some(f => !f || f === "")) {
+            return res.status(400).json({ err: "Required fields are empty!" });
+        }
+
+        // Check sourceid exist or not;
+        const isExist = await knowledgeSourceModel.findOne({ _id: source_id });
+        if (!isExist) {
+            throw new ApiError(404, "Knowledge source not found!")
+        }
+
+        // Update data
+        const updateKnowledge = await knowledgeSourceModel.updateOne({ _id: source_id }, {
+            $set: {
+                max_page
+            }
+        })
+
+        if (updateKnowledge.modifiedCount === 0) {
+            throw new ApiError(404, "Knowledge source not update, something went wrong!")
+        }
+
+        return res.status(200).json({msg: "Knowledge sourace update successfully"});
+    }
 }
 
 module.exports = KnowledgeSourceController;

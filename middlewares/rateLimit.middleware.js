@@ -12,6 +12,14 @@ const loginLimit = rateLimit({
     }
 });
 
+const recoveryLimit = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 5,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { err: "Too many code requests. Please try again in 10 minutes." }
+});
+
 const webhookCallLimit = rateLimit({
     windowMs: 60 * 1000,
     limit: 20,
@@ -23,4 +31,4 @@ const webhookCallLimit = rateLimit({
     }
 });
 
-module.exports = { loginLimit, webhookCallLimit };
+module.exports = { loginLimit, recoveryLimit, webhookCallLimit };

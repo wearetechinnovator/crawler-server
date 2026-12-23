@@ -2,12 +2,25 @@ const router = require("express").Router();
 const AgentController = require("../controllers/agent.controller");
 const authMiddleware = require("../middlewares/auth.middleware");
 const agentAuthMiddleware = require("../middlewares/agentAuth.middleware");
+const { recoveryLimit } = require("../middlewares/rateLimit.middleware");
 
 
 
 router
     .route("/login")
     .post(AgentController.login);
+
+router
+    .route("/forgot-pass")
+    .post(recoveryLimit, AgentController.forgotEmail);
+
+router
+    .route("/verify-otp")
+    .post(AgentController.verifyOtp);
+
+router
+    .route("/set-new-password")
+    .post(AgentController.setNewPassword);
 
 router
     .route("/change-password")

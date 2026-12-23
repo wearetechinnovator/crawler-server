@@ -25,5 +25,9 @@ router
     .route("/check-website-verification")
     .post(authMiddleware, KnowledgeSourceController.checkVerification);
 
+router
+    .route("/update")
+    .patch(authMiddleware, KnowledgeSourceController.updatKnowledgeInfo);
+
 
 module.exports = router;

@@ -23,6 +23,10 @@ class Crawler {
             throw new RangeError("Invalid page limit");
         }
 
+        if (this.maxPages > 500) {
+            this.maxPages = 500;
+        }
+
         this.chunkSize = options.chunkSize ?? 1200;
         this.chunkOverlap = options.chunkOverlap ?? 200;
         if (!Number.isInteger(this.chunkSize) || !Number.isInteger(this.chunkOverlap) ||

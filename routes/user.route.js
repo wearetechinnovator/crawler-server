@@ -1,7 +1,7 @@
 const router = require("express").Router();
 const UserController = require("../controllers/user.controller");
 const authMiddleware = require("../middlewares/auth.middleware");
-const {loginLimit} = require("../middlewares/rateLimit.middleware")
+const { loginLimit, recoveryLimit } = require("../middlewares/rateLimit.middleware");
 
 
 
@@ -12,6 +12,18 @@ router
 router
     .route('/check-token')
     .post(UserController.checkToken);
+
+router
+    .route("/forgot-pass")
+    .post(recoveryLimit, UserController.forgotEmail);
+
+router
+    .route("/verify-otp")
+    .post(UserController.verifyOtp);
+
+router
+    .route("/set-new-password") // When forgot password process;
+    .post(UserController.setNewPassword);
 
 router
     .route("/login")

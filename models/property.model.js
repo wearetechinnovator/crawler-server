@@ -11,6 +11,9 @@ const propertySchema = new mongoose.Schema({
     business_type: String,
     custom_type: String,
     secure_key: String,
+    property_phone: String,
+    property_whatsapp: String,
+    property_email: String,
     public_key: {
         type: String,
         index: true

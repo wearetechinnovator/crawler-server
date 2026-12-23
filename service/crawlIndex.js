@@ -24,7 +24,7 @@ function sourceConditions(propertyId, type, knowledgeId) {
     ];
 }
 
-async function indexChunks(client, data, chunks, embeddings, onProgress = () => {}) {
+async function indexChunks(client, data, chunks, embeddings, onProgress = () => { }) {
     const { vectorCollectionName: collectionName, type } = data;
     const propertyId = String(data.propertyId);
     const knowledgeId = String(data.knowledgeId);
@@ -53,7 +53,10 @@ async function indexChunks(client, data, chunks, embeddings, onProgress = () => 
         for (let i = start; i < end; i += EMBED_BATCH_SIZE) {
             const batch = docs.slice(i, Math.min(i + EMBED_BATCH_SIZE, end));
             const vectors = await embeddings.embedDocuments(batch.map(chunk => chunk.content));
-            if (vectors.length !== batch.length) throw new Error("Incomplete embedding batch");
+
+            if (vectors.length !== batch.length) 
+                throw new Error("Incomplete embedding batch");
+
             batch.forEach((chunk, index) => points.push({
                 id: randomUUID(),
                 vector: vectors[index],
@@ -62,6 +65,7 @@ async function indexChunks(client, data, chunks, embeddings, onProgress = () => 
                     metadata: { ...chunk.meta, propertyId: uploadProperty, type, knowledgeId, crawlId }
                 }
             }));
+            
             await setImmediate();
         }
         await client.upsert(collectionName, { points, wait: true });

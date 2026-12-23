@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const ownedProperty = require("../utils/ownedProperty");
 const { Server } = require("socket.io");
 const { authenticateAgent } = require("../middlewares/agentAuth.middleware");
+const { authenticateAdmin } = require("../middlewares/auth.middleware");
 const { agentRoom, visitorRoom, visitorQueue, visitorSnapshot } = require("../service/liveChat");
 
 let io;
@@ -19,8 +20,7 @@ const initializeSocket = (server, service = "chat") => {
             if (!token || typeof token !== "string") throw new ApiError(401, "Invalid socket credentials");
 
             if (service === "crawl" && role === "crawl") {
-                const claims = jwt.verify(token, process.env.JWT_SECRET);
-                if (!claims.id || claims.aud || claims.version !== undefined) throw new ApiError(401, "Invalid socket credentials");
+                const claims = await authenticateAdmin(token);
                 const property = await ownedProperty(propertyId, claims.id);
                 socket.data.propertyId = String(property._id);
             } else if (service === "chat" && role === "agent") {

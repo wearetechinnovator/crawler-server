@@ -9,6 +9,7 @@ const jwt = require("jsonwebtoken");
 const { fileTypeFromBuffer } = require("file-type");
 const conversationModel = require("../models/conversation.model");
 const { getIO } = require("../socket/socket");
+const { recoveryEmail, sendCode, verifyCode, consumeResetKey } = require("../service/passwordRecovery");
 const { agentRoom, visitorRoom, visitorQueue, appendMessage } = require("../service/liveChat");
 
 function signAgent(agent) {
@@ -257,15 +258,85 @@ class AgentController {
         if (current_password === new_password) {
             throw new ApiError(400, "Choose a different password.");
         }
+
         const password = await bcrypt.hash(new_password, 10);
+
         const updated = await agentModel.findOneAndUpdate(
             { _id: agent._id, status: true, password: agent.password },
             { $set: { password }, $inc: { sessionVersion: 1 } },
             { returnDocument: "after", projection: { sessionVersion: 1 } }
         );
+
         if (!updated) throw new ApiError(409, "Password already changed. Please sign in again.");
         getIO().in(agentRoom(agent._id)).disconnectSockets(true);
         return res.json({ msg: "Password changed successfully.", token: signAgent(updated) });
+    }
+
+    static async forgotEmail(req, res) {
+        const input = recoveryEmail.safeParse(req.body?.email);
+        if (!input.success) return res.status(400).json({ err: "Enter a valid email address." });
+
+        try {
+            const accounts = await agentModel.find({ email: input.data, status: true })
+                .collation(emailCollation).select("email sessionVersion").limit(2);
+            if (accounts.length !== 1) {
+                return res.status(404).json({ err: "No matching account found. Check your email and sign-in role." });
+            }
+
+            await sendCode("agent", input.data, accounts[0]);
+            return res.status(200).json({ msg: "Verification code sent to your email." });
+        } catch (err) {
+            console.error("Password reset request failed", err.code || err.name);
+            return res.status(503).json({ err: "Unable to send the code. Please try again." });
+        }
+    }
+
+    static async verifyOtp(req, res) {
+        try {
+            const key = await verifyCode("agent", req.body);
+            res.set("Cache-Control", "no-store");
+            return res.status(200).json({ verified: true, key, msg: "OTP verified successfully" });
+        } catch (err) {
+            if (err instanceof ApiError) return res.status(err.status).json({ verified: false, err: err.message });
+            console.error("OTP verification failed", err.code || err.name);
+            return res.status(503).json({ verified: false, err: "Unable to verify the code. Please try again." });
+        }
+    }
+
+    static async setNewPassword(req, res) {
+        const email = recoveryEmail.safeParse(req.body?.email);
+        const { key, new_password } = req.body || {};
+        const expired = { err: "Your reset session is invalid or expired. Request a new code." };
+        if (!email.success || typeof key !== "string" || !key) return res.status(400).json(expired);
+        if (typeof new_password !== "string" || new_password.trim().length < 8 || bcrypt.truncates(new_password)) {
+            return res.status(400).json({ err: "Use at least 8 characters and at most 72 bytes." });
+        }
+
+        try {
+            const grant = await consumeResetKey("agent", email.data, key);
+            if (!grant) return res.status(410).json(expired);
+
+            const password = await bcrypt.hash(new_password, 10);
+            const updated = await agentModel.updateOne({
+                _id: grant.id, email: email.data, status: true,
+                sessionVersion: grant.version === 0 ? { $in: [0, null] } : grant.version
+            }, {
+                $set: { password }, $inc: { sessionVersion: 1 }
+            }, { collation: emailCollation });
+            if (!updated.modifiedCount) return res.status(410).json(expired);
+
+            try {
+                getIO().in(agentRoom(grant.id)).disconnectSockets(true);
+            } catch (err) {
+                // The password and session version have already been updated.
+                console.error("Agent socket disconnect failed", err.code || err.name);
+            }
+
+            return res.status(200).json({ msg: "Password changed successfully" });
+        } catch (err) {
+            console.error("Password reset failed", err.code || err.name);
+            return res.status(503).json({ err: "Unable to change your password. Request a new code and try again." });
+        }
     }
 
     // For agent use

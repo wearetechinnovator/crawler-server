@@ -8,6 +8,7 @@ const jwt = require("jsonwebtoken");
 const { Types } = require("mongoose");
 const Property = require("../models/property.model");
 const Agent = require("../models/agents.model");
+const User = require("../models/user.model");
 const Queue = require("../models/agentChatQueue.model");
 const Conversation = require("../models/conversation.model");
 const { initializeSocket } = require("../socket/socket");
@@ -22,6 +23,9 @@ test("socket handshake binds each connection to its authorized rooms", { timeout
     const agent = jwt.sign({ id, version: 1 }, process.env.JWT_AGENT_SECRET);
     const visitor = jwt.sign({ queueId }, process.env.JWT_AGENT_SECRET, { audience: "visitor" });
 
+    t.mock.method(User, "findById", userId => ({
+        select: () => userId === id ? { sessionVersion: 0 } : null
+    }));
     t.mock.method(Property, "exists", filter => filter._id === propertyId && filter.user_id === id &&
         filter.is_del === false ? { _id: propertyId } : null);
     t.mock.method(Agent, "findOne", filter => ({
@@ -64,6 +68,8 @@ test("socket handshake binds each connection to its authorized rooms", { timeout
     await assert.rejects(connect(http, { role: "visitor", token: agent }), { data: { status: 401 } });
     const expired = jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: -1 });
     await assert.rejects(connect(worker, { ...credentials, token: expired }), { data: { status: 401 } });
+    const wrongVersion = jwt.sign({ id, sessionVersion: 1 }, process.env.JWT_SECRET);
+    await assert.rejects(connect(worker, { ...credentials, token: wrongVersion }), { data: { status: 401 } });
     const stale = jwt.sign({ id, version: 0 }, process.env.JWT_AGENT_SECRET);
     await assert.rejects(connect(http, { role: "agent", token: stale }), { data: { status: 401 } });
 

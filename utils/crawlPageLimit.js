@@ -1,4 +1,4 @@
-const DEFAULT_CRAWL_PAGES = 500;
+const DEFAULT_CRAWL_PAGES = 150;
 
 function isValidPageLimit(value) {
     return Number.isSafeInteger(value) && value >= 1;

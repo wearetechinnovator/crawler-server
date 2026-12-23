@@ -13,7 +13,10 @@ const { ChatGroq } = require("@langchain/groq");
 
 class PropertyController {
     static async addProperty(req, res) {
-        const { name, business_type, custom_type } = req.body;
+        const { 
+            name, business_type, custom_type,
+            property_phone, property_whatsapp, property_email
+        } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!business_type || !name) {
@@ -43,7 +46,8 @@ class PropertyController {
             business_type,
             secure_key,
             public_key,
-            custom_type
+            custom_type,
+            property_phone, property_whatsapp, property_email
         });
 
         if (!property) {
@@ -188,7 +192,10 @@ class PropertyController {
     }
 
     static async updateProperty(req, res) {
-        const { name, business_type, id } = req.body;
+        const { 
+            name, business_type, id,
+            property_phone, property_whatsapp, property_email
+        } = req.body;
         const data = req.data; // from auth middleware;
 
         if (!name || !id || !business_type) {
@@ -198,7 +205,8 @@ class PropertyController {
         const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
             $set: {
                 name: name,
-                business_type
+                business_type,
+                property_phone, property_whatsapp, property_email
             }
         })
 
