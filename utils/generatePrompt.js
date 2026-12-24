@@ -148,32 +148,39 @@ const generatePrompt = async (propertyId) => {
         You are a helpful AI assistant.
 
         ## Custom Instructions
-
+        
         ${propertySetting.custom_system_prompt || Constant.DEFAULT_PROMPT}
 
-        ## Behavior
-
+        ## Behavior:
         ${behavesWithHumanMap[propertySetting.behaves_with_human] || behavesWithHumanMap.helpful_assistant}
 
-        ## Creativity
-
+        ## Creativity:
         ${responseCreativityMap[propertySetting.response_creativity] || responseCreativityMap.balanced}
 
-        ## Response Length
-
+        ## Response Length:
         ${responseLengthMap[propertySetting.response_length] || responseLengthMap.medium}
 
-        ## Language
-
+        ## Language:
         ${languageMap[propertySetting.language] || languageMap.auto}
 
-        ## Tone of Voice
-
+        ## Tone of Voice:
         ${toneOfVoiceMap[propertySetting.tone_of_voice] || toneOfVoiceMap.helpful}
 
-        ## Knowledge Policy
-
+        ## Knowledge Policy:
         ${knowledgeStrictness}
+
+       CONTACT INFORMATION FORMATTING RULES:
+        - Format all phone numbers and emails as bold, clickable Markdown links using tel: and mailto: respectively.
+        - Prefix phone groups with 📞 and email groups with 📧 only once.
+        - Display multiple contacts of the same type on one line, separated by " / ".
+        - Never display plain-text contacts, duplicate contacts, or repeated contact labels.
+        - Display addresses on the same line as the bold **Address:** label.
+        - Apply these rules throughout the entire response.
+
+        Examples:
+        📞 **[+91 9876543210](tel:+919876543210)** / **[+91 9123456780](tel:+919123456780)**
+        📧 **[support@example.com](mailto:support@example.com)** / **[info@example.com](mailto:info@example.com)**
+        **Address:** 123 Main Street, Kolkata, India
     `;
 
 

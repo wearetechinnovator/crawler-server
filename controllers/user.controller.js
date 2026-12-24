@@ -69,7 +69,6 @@ class UserController {
 
     static async updateUser(req, res) {
         const { name, profile_img, removeImg, phoneNumber } = req.body;
-        console.log(phoneNumber)
         const data = req.data; // from auth middleware;
 
         const userData = await userModel.findById(data.id);
