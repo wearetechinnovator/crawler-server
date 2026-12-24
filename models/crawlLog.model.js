@@ -10,7 +10,8 @@ const crawlLogSchema = new mongoose.Schema({
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',
-        required: true
+        required: true,
+        index: true
     },
     website_url: String,
     crawl_status: {

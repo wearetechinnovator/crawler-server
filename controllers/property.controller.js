@@ -8,12 +8,13 @@ const crawlLogModel = require("../models/crawlLog.model");
 const { default: mongoose } = require("mongoose");
 const propertySettingModel = require("../models/propertySetting.model")
 const { ChatGroq } = require("@langchain/groq");
+const customEqualizerModel = require("../models/customEqualizer.model");
 
 
 
 class PropertyController {
     static async addProperty(req, res) {
-        const { 
+        const {
             name, business_type, custom_type,
             property_phone, property_whatsapp, property_email
         } = req.body;
@@ -192,7 +193,7 @@ class PropertyController {
     }
 
     static async updateProperty(req, res) {
-        const { 
+        const {
             name, business_type, id,
             property_phone, property_whatsapp, property_email
         } = req.body;
@@ -370,6 +371,83 @@ class PropertyController {
         res.status(200).json({ data: Constant.DEFAULT_PROMPT });
     }
 
+    static async addCustomEqualizer(req, res) {
+        const {
+            propertyId, equalizer_name, behaves_with_human,
+            response_creativity, response_length
+        } = req.body;
+        const data = req.data;
+
+        if ([propertyId, equalizer_name, behaves_with_human,
+            response_creativity, response_length].some(f => typeof f !== "string" || !f.trim())) {
+            throw new ApiError(400, "Required fields are empty!");
+        }
+
+        if (!['helpful_assistant', 'friendly_advisor', 'professional_consultant', 'customer_support_agent',
+            'expert_specialist', 'sales_assistant', 'strict_knowledge_assistant'].includes(behaves_with_human)
+            || !['precise', 'balanced', 'creative'].includes(response_creativity)
+            || !['concise', 'short', 'medium', 'detailed', 'very_detailed'].includes(response_length)) {
+            throw new ApiError(400, "Invalid equalizer settings");
+        }
+
+        await ownedProperty(propertyId, data.id);
+
+        try {
+            const equalizer = await customEqualizerModel.create({
+                user_id: data.id,
+                property_id: propertyId,
+                equalizer_name, behaves_with_human,
+                response_creativity, response_length
+            });
+            return res.status(200).json({ msg: "Equalizer saved successfully", data: equalizer });
+        } catch (error) {
+            if (error.code === 11000) throw new ApiError(409, "This name already exists");
+            throw error;
+        }
+    }
+
+    static async deleteCustomEqualizer(req, res) {
+        const { propertyId, id } = req.body;
+        const data = req.data; // from auth middleware 
+
+        if ([propertyId, id].some(f => !f || f === "")) {
+            throw new ApiError(400, "Required fields are empty!");
+        }
+
+        await ownedProperty(propertyId, data.id);
+
+        // Check exist or not
+        const isExist = await customEqualizerModel.findOne({
+            user_id: data.id,
+            property_id: propertyId,
+            _id: new mongoose.Types.ObjectId(id)
+        });
+
+        if (!isExist) throw new ApiError(404, "Data not found")
+
+        // Delete record
+        const deleteRecord = await customEqualizerModel.deleteOne({ _id: id });
+        if (deleteRecord.deletedCount == 0)
+            throw new ApiError(500, "Equalizer not deleted, Something went wrong!");
+
+        return res.status(200).json({ msg: "Custom equalizer delete successfully" })
+    }
+
+    static async getAllCustomEqualizer(req, res) {
+        const { propertyId } = req.params;
+        const data = req.data;
+
+        if (!propertyId) throw new ApiError(400, "Property id is required.");
+
+        await ownedProperty(propertyId, data.id);
+
+        const equalizerList = await customEqualizerModel.find({
+            user_id: data.id,
+            property_id: propertyId
+        }).lean();
+
+        return res.status(200).json({ data: equalizerList });
+    }
 }
 
 

@@ -5,28 +5,25 @@ const PropertyController = require("../controllers/property.controller");
 
 
 router
-    .route("/add-properties")
-    .post(authMiddleware, PropertyController.addProperty);
+    .route("/custom-equalizer{/:propertyId}")
+    .post(authMiddleware, PropertyController.addCustomEqualizer)
+    .get(authMiddleware, PropertyController.getAllCustomEqualizer)
+    .delete(authMiddleware, PropertyController.deleteCustomEqualizer);
 
 router
-    .route("/get-properties/:id")
-    .get(authMiddleware, PropertyController.getProperties);
-
-router
-    .route("/get-all-properties")
+    .route("/")
+    .post(authMiddleware, PropertyController.addProperty)
+    .patch(authMiddleware, PropertyController.updateProperty)
     .get(authMiddleware, PropertyController.getAllProperties);
+
+router
+    .route("/:id")
+    .get(authMiddleware, PropertyController.getProperties)
+    .delete(authMiddleware, PropertyController.deleteProperty);
 
 router
     .route("/get-last-crawl-by-property")
     .get(authMiddleware, PropertyController.getLastCrawl);
-
-router
-    .route("/delete-property/:id")
-    .delete(authMiddleware, PropertyController.deleteProperty);
-
-router
-    .route("/update-property")
-    .patch(authMiddleware, PropertyController.updateProperty);
 
 router
     .route("/rotate-key")
@@ -47,6 +44,7 @@ router
 router
     .route("/get-constant-prompt")
     .get(authMiddleware, PropertyController.getConstantPrompt);
+
 
 
 module.exports = router;

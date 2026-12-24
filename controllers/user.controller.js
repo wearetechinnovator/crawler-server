@@ -68,7 +68,8 @@ class UserController {
     }
 
     static async updateUser(req, res) {
-        const { name, profile_img, removeImg } = req.body;
+        const { name, profile_img, removeImg, phoneNumber } = req.body;
+        console.log(phoneNumber)
         const data = req.data; // from auth middleware;
 
         const userData = await userModel.findById(data.id);
@@ -79,10 +80,11 @@ class UserController {
             throw new ApiError(400, "Name is required");
 
         const fileName = await saveImage({
-            previous: userData.profile_img, image: profile_img, remove: removeImg === true,
+            previous: userData.profile_img, 
+            image: profile_img, remove: removeImg === true,
             prefix: "DP", maxBytes: 800 * 1024
         }, async filename => {
-            const changes = { name };
+            const changes = { name, phone: phoneNumber };
             if (filename !== undefined) changes.profile_img = filename;
 
             const updated = await userModel.updateOne({ _id: data.id }, { $set: changes });
@@ -93,7 +95,8 @@ class UserController {
             msg: "User updated successfully",
             data: {
                 name: name,
-                profile_img: fileName
+                profile_img: fileName,
+                phone: phoneNumber
             }
         });
 

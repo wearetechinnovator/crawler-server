@@ -105,11 +105,7 @@ class Crawler {
                 return false;
             }
 
-            if (
-                parsed.pathname.match(
-                    /\.(jpg|jpeg|png|gif|svg|pdf|zip|mp4|mp3|ico|webp)$/i
-                )
-            ) {
+            if (parsed.pathname.match(/\.(jpg|jpeg|png|gif|svg|pdf|zip|mp4|mp3|ico|webp)$/i)) {
                 return false;
             }
 
@@ -305,7 +301,9 @@ class Crawler {
         try {
             const { response, links } = await this.loadPage(page, url);
             const title = await page.title();
+
             if (browserCheckTitle.test(title)) throw new Error("Browser check did not complete");
+            
             const favicon = await page.evaluate(() => {
                 const icon =
                     document.querySelector('link[rel="icon"]') ||
@@ -329,7 +327,9 @@ class Crawler {
             }
 
             const finalUrl = this.normalizeUrl(page.url());
+
             if (!this.isValidUrl(finalUrl)) throw new Error("Page left the verified website");
+
             this.scheduled.add(finalUrl);
             const html = await page.content();
             if (this.allUrls.some(page => page.url === finalUrl)) return;
@@ -347,7 +347,8 @@ class Crawler {
 
             this.allUrls.push({
                 url: finalUrl,
-                time: time
+                time: time,
+                title: title
             });
 
             let queued = 0;

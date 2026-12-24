@@ -93,6 +93,7 @@ const worker = new Worker("crawler", async (job) => {
     } finally {
         try {
             await recordCrawl(success, { ...data, count: totalCount, crawledUrl });
+            
             io.to(`property:${data.propertyId}`).emit("crawl_complete", {
                 status: success, id: data.knowledgeId
             });
