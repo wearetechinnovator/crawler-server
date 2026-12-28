@@ -3,6 +3,7 @@ const { tool } = require("@langchain/core/tools");
 const webhookModel = require("../models/webhook.model");
 const { onlineAgents } = require("../service/liveChat");
 const { getIO } = require("../socket/socket");
+const propertyModel = require("../models/property.model")
 
 
 
@@ -37,7 +38,7 @@ const generateTools = async ({ propertyId, handoff }) => {
     const agentTool = tool(
         async () => {
             handoff.requested = true;
-            if (!(await onlineAgents(io, propertyId)).length) 
+            if (!(await onlineAgents(io, propertyId)).length)
                 return "No human agents are currently available.";
 
             return "Human agent connection request has been initiated.";
@@ -57,7 +58,37 @@ const generateTools = async ({ propertyId, handoff }) => {
         }
     );
 
-    return [...formTool, agentTool];
+    const getContactInfo = tool(
+        async () => {
+            // Get contact info
+            const propertyData = await propertyModel.findOne({ _id: propertyId });
+
+            if (propertyData) {
+                handoff.contactInfo = {
+                    phone: propertyData?.property_phone || false,
+                    email: propertyData?.property_email || false,
+                    whatsapp: propertyData?.property_whatsapp || false,
+                }
+            }else{
+                handoff.contactInfo = null;
+            }
+
+
+            return "";
+        },
+        {
+            name: "contact_info",
+            description: `
+                Retrieve business contact details.
+                Always use this tool when the user asks or try to get contact information,
+                phone, email, WhatsApp, or how to reach the business.
+                Return only relevant, available details. Never fabricate contact information.
+            `,
+            schema: z.object({})
+        }
+    );
+
+    return [...formTool, agentTool, getContactInfo];
 };
 
 module.exports = {

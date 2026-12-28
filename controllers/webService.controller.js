@@ -237,13 +237,16 @@ class WebServiceController {
                 requestAgent: handoff.requested && !hookData
             });
 
+            const contactInfo = handoff?.contactInfo;
+
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
                 type: hookData ? "form" : "msg",
                 handoff: liveChat,
-                chat_with: liveChat ? "agent" : "bot"
+                chat_with: liveChat ? "agent" : "bot",
+                contactInfo
             });
 
         } catch (err) {
@@ -256,7 +259,10 @@ class WebServiceController {
                     type: "msg"
                 });
             }
-            throw err;
+            
+            if(err?.status === 429){
+                throw Error("Rate limit reached")
+            }
         }
     }
 
@@ -361,13 +367,16 @@ class WebServiceController {
                 requestAgent: handoff.requested && !hookData
             });
 
+            const contactInfo = handoff?.contactInfo;
+
             return res.status(200).json({
                 msg: "Query executed successfully",
                 data: botReply,
                 hook: toPublicHookForm(hookData),
                 type: hookData ? "form" : "msg",
                 handoff: liveChat,
-                chat_with: liveChat ? "agent" : "bot"
+                chat_with: liveChat ? "agent" : "bot",
+                contactInfo
             });
 
         } catch (err) {

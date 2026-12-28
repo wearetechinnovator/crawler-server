@@ -170,6 +170,9 @@ const generatePrompt = async (propertyId) => {
         ${knowledgeStrictness}
 
        CONTACT INFORMATION FORMATTING RULES:
+        - If the user requests any contact-related information, always call the relevant contact information tool if available before generating the response.
+        - Prioritize contact information returned by the tool over existing knowledge or conversation history.
+        - If no relevant tool is available, use the provided knowledge context.
         - Format all phone numbers and emails as bold, clickable Markdown links using tel: and mailto: respectively.
         - Prefix phone groups with 📞 and email groups with 📧 only once.
         - Display multiple contacts of the same type on one line, separated by " / ".

@@ -94,6 +94,7 @@ class WidgetController {
         const settings = getSetting || new widgetSettingModel();
         const publicSettings = settings.toObject();
         for (const key of ["_id", "__v", "user_id", "property_id"]) delete publicSettings[key];
+        
         return res.status(200).json({ data: publicSettings });
     }
 }
