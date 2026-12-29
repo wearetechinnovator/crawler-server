@@ -28,12 +28,25 @@ const masterSearchSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
+    suggest_questions: {
+        type: [String],
+        default: []
+    },
     window_type: {
         type: String,
         enum: ['full', 'small'],
         defualt: 'full'
     }
 }, { timestamps: true });
+
+// Only legacy records stored the whole list as a comma-separated string.
+masterSearchSchema.pre("init", function (data) {
+    if (typeof data.suggest_questions === "string") {
+        data.suggest_questions = data.suggest_questions.split(",").map(q => q.trim()).filter(Boolean);
+    } else if (data.suggest_questions == null) {
+        data.suggest_questions = [];
+    }
+});
 
 const masterSearchModel = new mongoose.model("master_search_config", masterSearchSchema)
 

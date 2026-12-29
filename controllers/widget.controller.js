@@ -3,6 +3,7 @@ const ApiError = require("../utils/ApiError");
 const saveImage = require("../utils/managedImage");
 const ownedProperty = require("../utils/ownedProperty");
 const propertyModel = require("../models/property.model");
+const checkWidgetApiKey = require("../utils/checkWidgetApiKey");
 
 
 class WidgetController {
@@ -26,8 +27,8 @@ class WidgetController {
         } = req.body;
         const data = req.data; // from auth middleware;
 
-
         await ownedProperty(propertyId, data.id);
+
         const filter = { user_id: data.id, property_id: propertyId };
         const widgetSetting = await widgetSettingModel.findOne(filter);
         const savedLogo = await saveImage({
@@ -71,18 +72,9 @@ class WidgetController {
     static async getSettingForWidget(req, res) {
         const { apiKey } = req.params;
 
-        if (!apiKey) {
-            throw new ApiError(401, "Invalid API key");
-        }
-
-        const property = await propertyModel.findOne({
-            public_key: apiKey,
-            is_del: false,
-        });
-
-        if (!property) {
-            throw new ApiError(400, "Invalid property requested!");
-        }
+        if (!apiKey) throw new ApiError(401, "Invalid API key");
+        
+        const property = await checkWidgetApiKey(apiKey)
 
 
         const propertyId = property._id;

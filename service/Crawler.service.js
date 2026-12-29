@@ -235,7 +235,7 @@ class Crawler {
         return links;
     }
 
-    chunkText(text, url) {
+    chunkText(text, url, title) {
         const cleanText = text.replace(/\s+/g, " ").trim();
         const chunks = [];
         let start = 0;
@@ -250,6 +250,7 @@ class Crawler {
                 content,
                 meta: {
                     url,
+                    title,
                     host: this.host,
                     chunkIndex: chunks.length,
                     crawledAt: new Date().toISOString(),
@@ -337,7 +338,7 @@ class Crawler {
             const text = this.extractText(html);
 
             if (text) {
-                const pageChunks = this.chunkText(text, finalUrl);
+                const pageChunks = this.chunkText(text, finalUrl, title);
                 this.finalChunks.push(
                     ...pageChunks
                 );

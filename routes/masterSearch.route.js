@@ -9,6 +9,10 @@ router
     .patch(authMiddleware, MasterSearchController.update);
 
 router
+    .route("/search")
+    .post(MasterSearchController.handleWidgetSearch);
+
+router
     .route('/:property_id')
     .get(authMiddleware, MasterSearchController.getConfig);
 
@@ -16,4 +20,5 @@ router
     .route("/widget/:apiKey")
     .get(MasterSearchController.getConfigForWidget);
 
+    
 module.exports = router;

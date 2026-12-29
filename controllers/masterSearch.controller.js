@@ -1,7 +1,12 @@
 const ownedProperty = require("../utils/ownedProperty");
 const masterSearchModel = require('../models/masterSearch.model');
 const ApiError = require("../utils/ApiError");
-const propertyModel = require("../models/property.model");
+const checkWidgetApiKey = require("../utils/checkWidgetApiKey");
+const { HuggingFaceTransformersEmbeddings } = require("@langchain/community/embeddings/huggingface_transformers");
+const { QdrantVectorStore } = require("@langchain/qdrant");
+const Qdrantclient = require("../db/qdrant");
+const userModel = require("../models/user.model");
+const { ChatGroq } = require("@langchain/groq");
 
 
 
@@ -49,12 +54,17 @@ class MasterSearchController {
     static async update(req, res) {
         const {
             property_id, trigger_id, default_search_field_id, is_floating_searach,
-            window_type
+            window_type, suggest_questions
         } = req.body;
         const data = req.data; // from auth middleware 
 
         if (!property_id) {
             throw new ApiError(400, 'required fields are empty!');
+        }
+
+        if (suggest_questions !== undefined && (!Array.isArray(suggest_questions) ||
+            suggest_questions.some(q => typeof q !== "string"))) {
+            throw new ApiError(400, "suggest_questions must be an array of strings");
         }
 
         // Check property exist or not;
@@ -63,7 +73,9 @@ class MasterSearchController {
         // Update configuration;
         const updateConfig = await masterSearchModel.updateOne({ property_id }, {
             $set: {
-                trigger_id, default_search_field_id, is_floating_searach, window_type
+                trigger_id, default_search_field_id, is_floating_searach,
+                window_type,
+                suggest_questions: suggest_questions?.map(q => q.trim()).filter(Boolean)
             }
         })
 
@@ -94,18 +106,9 @@ class MasterSearchController {
     static async getConfigForWidget(req, res) {
         const { apiKey } = req.params;
 
-        if (!apiKey) {
-            throw new ApiError(401, "Invalid API key");
-        }
+        if (!apiKey) throw new ApiError(401, "Invalid API key");
 
-        const property = await propertyModel.findOne({
-            public_key: apiKey,
-            is_del: false,
-        });
-
-        if (!property) {
-            throw new ApiError(400, "Invalid property requested!");
-        }
+        const property = await checkWidgetApiKey(apiKey);
 
         // Get data
         const configData = await masterSearchModel.findOne({ property_id: property._id });
@@ -115,6 +118,98 @@ class MasterSearchController {
         }
 
         return res.status(200).json({ data: configData })
+
+    }
+
+    static async handleWidgetSearch(req, res) {
+        const { apiKey, query } = req.body;
+
+        if (!apiKey) throw new ApiError(401, "Invalid API key");
+
+        const groqKey = process.env.GROQ_API_KEY;
+        const property = await checkWidgetApiKey(apiKey);
+        const userData = await userModel.findOne({ _id: property.user_id });
+        const notfoundText = "Our website doesn't seem to cover that topic yet. Feel free to contact us directly — we'd love to help."
+
+        const embeddings = new HuggingFaceTransformersEmbeddings({
+            model: "Xenova/all-MiniLM-L6-v2",
+            pretrainedOptions: { dtype: "fp32" }
+        });
+
+        const vectorStore = await QdrantVectorStore.fromExistingCollection(
+            embeddings,
+            { client: Qdrantclient, collectionName: userData.vector_collection_name }
+        );
+
+
+        const results = await vectorStore.similaritySearch(query, 100, {
+            must: [
+                {
+                    key: "metadata.propertyId",
+                    match: { value: property._id.toString() }
+                }
+            ]
+        });
+
+        const resultsForSummery = await vectorStore.similaritySearch(query, 10, {
+            must: [
+                {
+                    key: "metadata.propertyId",
+                    match: { value: property._id.toString() }
+                }
+            ]
+        });
+
+        const context = resultsForSummery.map((doc) => doc.pageContent).join("\n\n");
+
+        const llm = new ChatGroq({
+            model: "openai/gpt-oss-20b",
+            apiKey: groqKey,
+        });
+
+        const response = await llm.invoke([
+            {
+                role: "system",
+                content: `
+                    Generate a brief, accurate, and relevant summary based on the user's query.
+
+                    Rules:
+                    - Use only the information provided in the context.
+                    - Do not use external knowledge or make assumptions.
+                    - Focus on information relevant to the user's query.
+                    - Keep the summary concise, within 2–3 sentences.
+                    - Avoid repetition and unnecessary details.
+                    - Do not mention the context or source of information.
+                    - Do not include introductory phrases such as "Based on the context".
+                    - If no relevant information is available, respond with "${notfoundText}"
+                    - Return only the summary, without headings or explanations.
+
+                    Context:
+                    ${context}
+                `
+            },
+            {
+                role: "user",
+                content: query
+            }
+        ]);
+
+
+        const data = results.reduce((acc, v, _) => {
+            let obj = {};
+            obj.id = v.id
+            obj.content = v.pageContent;
+            obj.title = v.metadata.title;
+            obj.url = v.metadata.url;
+
+            acc.push(obj);
+            return acc;
+        }, [])
+
+        return res.status(200).json({ 
+            data: response.content.trim() === notfoundText.trim() ? [] : data,
+            summery: response.content
+        });
 
     }
 }
