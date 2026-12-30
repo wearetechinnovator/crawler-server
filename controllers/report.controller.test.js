@@ -88,7 +88,7 @@ test("conversation chart counts all chat sessions for each property", async () =
 });
 
 test("dashboard reports agree across properties, retired hooks, and historical logs", {
-    skip: process.env.CHAT_TEST_MONGO !== "1"
+    skip: !process.env.CHAT_TEST_MONGO_PORT
 }, async t => {
     const mongoose = require("mongoose");
     const { randomUUID } = require("node:crypto");
@@ -100,7 +100,9 @@ test("dashboard reports agree across properties, retired hooks, and historical l
         if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
         await mongoose.disconnect();
     });
-    await mongoose.connect("mongodb://127.0.0.1:27017/" + dbName, { serverSelectionTimeoutMS: 3000 });
+    const port = Number(process.env.CHAT_TEST_MONGO_PORT);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 27017);
+    await mongoose.connect("mongodb://127.0.0.1:" + port + "/" + dbName, { serverSelectionTimeoutMS: 3000 });
 
     const user_id = new mongoose.Types.ObjectId();
     const foreign = new mongoose.Types.ObjectId();
@@ -111,7 +113,7 @@ test("dashboard reports agree across properties, retired hooks, and historical l
     const data = { id: String(user_id) };
     const request = property => ({ data, query: { propertyId: String(property._id) } });
     const res = createResponse();
-    const filter = { user_id, property_id: a._id };
+    const filter = { property_id: a._id };
     const [live, retired] = await Hook.create([
         { ...filter, webhook_name: "Orders" },
         { ...filter, webhook_name: "Orders", is_del: true }
@@ -122,12 +124,12 @@ test("dashboard reports agree across properties, retired hooks, and historical l
         { ...log, webhook_id: retired._id, createdAt: new Date("2025-01-01") },
         { ...log, status: false, createdAt: new Date("2025-02-01") },
         { ...log, property_id: deleted._id },
-        { ...log, user_id: foreign }
+        { ...log, property_id: other._id }
     ]);
     await crawlLogModel.create([
         { ...filter, crawl_status: "crawled", createdAt: new Date("2025-01-01") },
         { ...filter, crawl_status: "failed", createdAt: new Date(Date.now() - 7200000) },
-        { ...filter, user_id: foreign, crawl_status: "crawled" }
+        { ...filter, property_id: other._id, crawl_status: "crawled" }
     ]);
     const messages = [
         { role: "user", content: "Price?" }, { role: "user", content: " PRICE? " },
@@ -136,7 +138,7 @@ test("dashboard reports agree across properties, retired hooks, and historical l
     await conversationModel.create([
         { ...filter, chat_id: "session", messages },
         { ...filter, chat_id: "chat_bot", messages },
-        { ...filter, user_id: foreign, chat_id: "foreign", messages },
+        { ...filter, property_id: other._id, chat_id: "foreign", messages },
         { ...filter, property_id: deleted._id, chat_id: "deleted", messages }
     ]);
 

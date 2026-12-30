@@ -8,7 +8,13 @@ const Qdrantclient = require("../db/qdrant");
 const userModel = require("../models/user.model");
 const { ChatGroq } = require("@langchain/groq");
 
-
+function normalizeClassName(value) {
+    if (value == null) return value;
+    if (typeof value !== "string" || (value.trim() && !/^\.?[^.#\s]+$/.test(value.trim()))) {
+        throw new ApiError(400, "Enter one class name per field, such as search-button.");
+    }
+    return value.trim().replace(/^\./, "");
+}
 
 class MasterSearchController {
     static async add(req, res) {
@@ -34,7 +40,6 @@ class MasterSearchController {
             })
         } else {
             isModify = await masterSearchModel.create({
-                user_id: data.id,
                 property_id,
                 is_master_search_enable
             })
@@ -53,7 +58,7 @@ class MasterSearchController {
 
     static async update(req, res) {
         const {
-            property_id, trigger_id, default_search_field_id, is_floating_searach,
+            property_id, trigger_class, default_search_field_class, is_floating_searach,
             window_type, suggest_questions
         } = req.body;
         const data = req.data; // from auth middleware 
@@ -73,14 +78,16 @@ class MasterSearchController {
         // Update configuration;
         const updateConfig = await masterSearchModel.updateOne({ property_id }, {
             $set: {
-                trigger_id, default_search_field_id, is_floating_searach,
+                trigger_class: normalizeClassName(trigger_class),
+                default_search_field_class: normalizeClassName(default_search_field_class),
+                is_floating_searach,
                 window_type,
                 suggest_questions: suggest_questions?.map(q => q.trim()).filter(Boolean)
             }
         })
 
-        if (updateConfig.modifiedCount === 0) {
-            throw new ApiError(500, "Search configuration not update, something went wrong!")
+        if (updateConfig.matchedCount === 0) {
+            throw new ApiError(404, "Search configuration not found.")
         }
 
         return res.status(200).json({ msg: "Search configuration save successfully" });
@@ -111,7 +118,7 @@ class MasterSearchController {
         const property = await checkWidgetApiKey(apiKey);
 
         // Get data
-        const configData = await masterSearchModel.findOne({ property_id: property._id });
+        const configData = await masterSearchModel.findOne({ property_id: property._id }).select("-user_id");
 
         if (!configData) {
             return res.status(404).json({ data: {}, msg: "Configuration not found!" })
@@ -138,7 +145,7 @@ class MasterSearchController {
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
             embeddings,
-            { client: Qdrantclient, collectionName: userData.vector_collection_name }
+            { client: Qdrantclient, collectionName: property.vector_collection_name || userData.vector_collection_name }
         );
 
 

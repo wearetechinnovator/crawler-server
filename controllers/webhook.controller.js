@@ -1,5 +1,6 @@
 const webhookModel = require("../models/webhook.model");
 const webhookLogModel = require("../models/webhookLog.model");
+const ownedProperty = require("../utils/ownedProperty");
 const propertyModel = require("../models/property.model");
 const ApiError = require("../utils/ApiError");
 const mongoose = require("mongoose");
@@ -165,12 +166,7 @@ class WebHookController {
             throw new ApiError(400, "Invalid property id.");
 
         const settings = webhookSettings(req.body);
-        const property = await propertyModel.exists({
-            _id: propertyId, user_id: req.data.id, is_del: false
-        });
-
-        if (!property)
-            throw new ApiError(404, "Property not found.");
+        await ownedProperty(propertyId, req.data.id);
 
         const duplicate = await webhookModel.exists({
             webhook_name: settings.webhook_name, property_id: propertyId, is_del: false
@@ -180,7 +176,7 @@ class WebHookController {
             throw new ApiError(409, "Webhook already exists.");
 
         const insert = await webhookModel.create({
-            user_id: req.data.id, property_id: propertyId, ...settings
+            property_id: propertyId, ...settings
         });
 
         return res.status(200).json({ msg: "Webhook created successfully", data: insert });
@@ -192,9 +188,9 @@ class WebHookController {
         if (!mongoose.isObjectIdOrHexString(id))
             throw new ApiError(400, "Invalid webhook id.");
 
-        const filter = { _id: id, user_id: req.data.id, is_del: false };
+        const filter = { _id: id, property_id: await ownedProperty.scope(req.data.id, propertyId), is_del: false };
         const hook = await webhookModel.findOne(filter);
-        if (!hook || (propertyId && String(hook.property_id) !== propertyId)) {
+        if (!hook) {
             throw new ApiError(404, "Webhook not found.");
         }
 
@@ -220,15 +216,7 @@ class WebHookController {
         const { propertyId } = req.body;
         const data = req.data; // from auth middleware;
 
-        const filterData = {
-            user_id: data.id,
-            is_del: false
-        }
-
-        if (propertyId) {
-            if (!mongoose.isObjectIdOrHexString(propertyId)) throw new ApiError(400, "Invalid property id.");
-            filterData.property_id = propertyId;
-        }
+        const filterData = { property_id: await ownedProperty.scope(data.id, propertyId), is_del: false };
 
         const webhooks = await webhookModel.find(filterData)
             .select("property_id webhook_name webhook_url status")
@@ -237,7 +225,7 @@ class WebHookController {
         // The admin dashboard plots all deliveries, while recent activity is paginated.
         if (!propertyId && webhooks.length) {
             const totals = await webhookLogModel.aggregate([
-                { $match: { user_id: new mongoose.Types.ObjectId(data.id), webhook_id: { $in: webhooks.map(h => h._id) } } },
+                { $match: { property_id: filterData.property_id, webhook_id: { $in: webhooks.map(h => h._id) } } },
                 { $group: { _id: "$webhook_id", count: { $sum: 1 } } }
             ]);
             const counts = new Map(totals.map(row => [String(row._id), row.count]));
@@ -256,7 +244,7 @@ class WebHookController {
         const webhook = await webhookModel.findOne({
             _id: id,
             is_del: false,
-            user_id: data.id
+            property_id: await ownedProperty.scope(data.id)
         }).lean();
 
         if (!webhook) throw new ApiError(404, "Webhook not found.");
@@ -275,7 +263,7 @@ class WebHookController {
 
         if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid webhook id.");
 
-        const webhook = await webhookModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
+        const webhook = await webhookModel.updateOne({ _id: id, property_id: await ownedProperty.scope(data.id), is_del: false }, {
             $set: {
                 is_del: true
             }
@@ -302,12 +290,7 @@ class WebHookController {
 
         const data = req.data; // from auth middleware;
 
-        const filterData = { user_id: data.id }
-
-        if (propertyId) {
-            if (!mongoose.isObjectIdOrHexString(propertyId)) throw new ApiError(400, "Invalid property id.");
-            filterData.property_id = propertyId;
-        }
+        const filterData = { property_id: await ownedProperty.scope(data.id, propertyId) };
 
         if (date) {
             if (Number.isNaN(Date.parse(date))) throw new ApiError(400, "Invalid date.");
@@ -318,7 +301,7 @@ class WebHookController {
         }
 
         const logs = await webhookLogModel.find(filterData)
-            .populate({ path: 'webhook_id', select: 'webhook_name', match: { user_id: data.id } })
+            .populate({ path: 'webhook_id', select: 'webhook_name', match: { property_id: filterData.property_id } })
             .skip(skip)
             .limit(limit)
             .sort({ createdAt: -1, _id: -1 })
@@ -331,20 +314,12 @@ class WebHookController {
         const { propertyId } = req.query;
         const data = req.data; // from auth middleware;
 
-        if (!mongoose.isObjectIdOrHexString(propertyId)) 
-            throw new ApiError(400, "Invalid property id.");
-
-
-        const filter = { property_id: propertyId, user_id: data.id };
+        const property = await ownedProperty(propertyId, data.id);
+        const filter = { property_id: property._id };
         const [activeHooks, totals] = await Promise.all([
             webhookModel.countDocuments({ ...filter, status: "true", is_del: false }),
             webhookLogModel.aggregate([
-                {
-                    $match: {
-                        property_id: new mongoose.Types.ObjectId(propertyId),
-                        user_id: new mongoose.Types.ObjectId(data.id)
-                    }
-                },
+                { $match: filter },
                 {
                     $group: {
                         _id: null,

@@ -13,7 +13,7 @@ class ReportController {
     static async dashboardTotalCards(req, res) {
         const userId = new mongoose.Types.ObjectId(req.data.id);
         const property = await ownedProperty(req.query.propertyId, req.data.id);
-        const filter = { user_id: userId, property_id: property._id };
+        const filter = { property_id: property._id };
 
         const [activeProperty, conversations, deliveries, crawls] = await Promise.all([
             propertyModel.countDocuments({ user_id: userId, is_del: false }),
@@ -65,7 +65,7 @@ class ReportController {
 
         // Use the property recorded at delivery time, including deliveries of retired hooks.
         const totals = await webhookLogModel.aggregate([
-            { $match: { user_id, property_id: { $in: properties } } },
+            { $match: { property_id: { $in: properties } } },
             {
                 $group: {
                     _id: { property: "$property_id", hook: "$webhook_id" },
@@ -74,7 +74,7 @@ class ReportController {
             }
         ]);
         const hooks = await webhookModel.find({
-            user_id, _id: { $in: totals.map(row => row._id.hook) }
+            property_id: { $in: properties }, _id: { $in: totals.map(row => row._id.hook) }
         }).select("webhook_name").lean();
         const names = new Map(hooks.map(hook => [String(hook._id), hook.webhook_name]));
 
@@ -110,7 +110,7 @@ class ReportController {
         }
 
         const messages = await conversationModel.aggregate([
-            { $match: { user_id, property_id: propertyId, chat_id: { $ne: "chat_bot" } } },
+            { $match: { property_id: propertyId, chat_id: { $ne: "chat_bot" } } },
             { $unwind: "$messages" },
             { $match: { "messages.role": "user", "messages.content": { $type: "string" } } },
             { $project: { content: { $trim: { input: "$messages.content" } } } },
@@ -181,7 +181,6 @@ class ReportController {
         const conversationCounts = await conversationModel.aggregate([
             {
                 $match: {
-                    user_id: new mongoose.Types.ObjectId(data.id),
                     property_id: { $in: propertiesIds },
                     chat_id: { $ne: "chat_bot" }
                 }

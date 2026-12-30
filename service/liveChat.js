@@ -69,12 +69,12 @@ async function saveExchange(io, exchange) {
 
 // Persist the handoff before exposing it to either participant. Rejoining a
 // socket only reads this queue entry and can never create another one.
-async function persistExchange(io, { userId, propertyId, chatId, query, botReply, ip }, agentId) {
+async function persistExchange(io, { propertyId, chatId, query, botReply, ip }, agentId) {
     const queueId = agentId ? new Types.ObjectId() : null;
     let conversation;
     try {
         conversation = await Conversation.findOneAndUpdate(
-            { user_id: userId, property_id: propertyId, chat_id: chatId, liveQueueId: null },
+            { property_id: propertyId, chat_id: chatId, liveQueueId: null },
             {
                 $push: { messages: { $each: [{ role: "user", content: query }, { role: "bot", content: botReply }] } },
                 $set: { ip_address: ip, ...(queueId && { liveQueueId: queueId }) }

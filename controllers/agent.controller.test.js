@@ -22,7 +22,7 @@ test("rejects missing, forged and mismatched live chat credentials", async () =>
     await assert.rejects(appendMessage(null, { status: "ongoing" }, "agent", "  "), { status: 400 });
 });
 
-// Opt in with CHAT_TEST_MONGO=1. Only a newly named localhost database is used.
+// Set CHAT_TEST_MONGO_PORT to a dedicated test server. Only a newly named localhost database is used.
 async function connectTestDatabase(t) {
     const name = "quanto_agent_test_" + randomUUID();
     const originalSecret = process.env.JWT_AGENT_SECRET;
@@ -35,16 +35,18 @@ async function connectTestDatabase(t) {
         if (mongoose.connection.name === name) await mongoose.connection.dropDatabase();
         await mongoose.disconnect();
     });
-    await mongoose.connect("mongodb://127.0.0.1:27017/" + name, { serverSelectionTimeoutMS: 3000 });
+    const port = Number(process.env.CHAT_TEST_MONGO_PORT);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 27017);
+    await mongoose.connect("mongodb://127.0.0.1:" + port + "/" + name, { serverSelectionTimeoutMS: 3000 });
     await Promise.all([Conversation.createIndexes(), Queue.createIndexes(), Agent.createIndexes()]);
     return io;
 }
 
-const localMongo = { skip: process.env.CHAT_TEST_MONGO !== "1" };
+const localMongo = { skip: !process.env.CHAT_TEST_MONGO_PORT };
 
 test("agent profile updates are scoped, validated and keep credentials private", localMongo, async t => {
     await connectTestDatabase(t);
-    const fields = { user_id: new mongoose.Types.ObjectId(), property_id: new mongoose.Types.ObjectId() };
+    const fields = { property_id: new mongoose.Types.ObjectId() };
     const password = await bcrypt.hash("initial-password", 4);
     const agent = await Agent.create({ ...fields, email: "one@example.test", name: "First", password });
     const other = await Agent.create({ ...fields, email: "two@example.test", name: "Second", password });
@@ -82,15 +84,14 @@ test("agent profile updates are scoped, validated and keep credentials private",
 test("routes to the shortest pending queue and only breaks ties among connected eligible agents", localMongo, async t => {
     const io = await connectTestDatabase(t);
     const propertyId = new mongoose.Types.ObjectId();
-    const userId = new mongoose.Types.ObjectId();
-    const fields = { property_id: propertyId, user_id: userId };
+    const fields = { property_id: propertyId };
     const [a, b, c, , offline, disabled, other] = await Agent.create([
         fields, fields, fields, fields, { ...fields, agent_status: "offline" },
         { ...fields, status: false }, { ...fields, property_id: new mongoose.Types.ObjectId() }
     ]);
     const connect = agent => io.sockets.adapter.addAll(agent.id, new Set([agentRoom(agent.id)]));
     [offline, disabled, other].forEach(connect);
-    const exchange = { userId, propertyId, requestAgent: true, query: "Help", botReply: "Connecting" };
+    const exchange = { propertyId, requestAgent: true, query: "Help", botReply: "Connecting" };
     assert.equal(await selectAgent(io, propertyId), null);
     const unavailable = await saveExchange(io, { ...exchange, chatId: "offline" });
     assert.equal(unavailable.liveChat, null);
@@ -137,13 +138,12 @@ test("routes to the shortest pending queue and only breaks ties among connected 
 test("simultaneous handoffs rebalance after each assignment and recover after a duplicate", localMongo, async t => {
     const io = await connectTestDatabase(t);
     const propertyId = new mongoose.Types.ObjectId();
-    const userId = new mongoose.Types.ObjectId();
     const agents = await Agent.create(Array.from({ length: 3 }, () => ({
-        property_id: propertyId, user_id: userId
+        property_id: propertyId
     })));
     for (const agent of agents) io.sockets.adapter.addAll(agent.id, new Set([agentRoom(agent.id)]));
     const submit = chatId => saveExchange(io, {
-        userId, propertyId, chatId, requestAgent: true, query: "Help", botReply: "Connecting"
+        propertyId, chatId, requestAgent: true, query: "Help", botReply: "Connecting"
     });
     const results = await Promise.allSettled(["1", "1", "2", "3", "4", "5", "6"].map(submit));
     assert.equal(results[1].reason.status, 409);
@@ -155,12 +155,11 @@ test("simultaneous handoffs rebalance after each assignment and recover after a 
 test("handoff, concurrent joins, ownership, replay, resolution and reopening", localMongo, async t => {
     const io = await connectTestDatabase(t);
     const propertyId = new mongoose.Types.ObjectId();
-    const userId = new mongoose.Types.ObjectId();
-    const fields = { property_id: propertyId, user_id: userId };
+    const fields = { property_id: propertyId };
     const agent = await Agent.create(fields);
     const other = await Agent.create(fields);
     io.sockets.adapter.addAll("active-tab", new Set([agentRoom(agent.id)]));
-    const exchange = { userId, propertyId, requestAgent: true, query: "Help", botReply: "Connecting" };
+    const exchange = { propertyId, requestAgent: true, query: "Help", botReply: "Connecting" };
     const { liveChat: first } = await saveExchange(io, { ...exchange, chatId: "one" });
     const { liveChat: second } = await saveExchange(io, { ...exchange, chatId: "two" });
     await assert.rejects(saveExchange(io, { ...exchange, chatId: "one" }), { status: 409 });

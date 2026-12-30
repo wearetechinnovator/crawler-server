@@ -9,8 +9,13 @@ const { default: mongoose } = require("mongoose");
 const propertySettingModel = require("../models/propertySetting.model")
 const { ChatGroq } = require("@langchain/groq");
 const customEqualizerModel = require("../models/customEqualizer.model");
+const propertyTransferModel = require("../models/propertyTransfer.model");
+const { z } = require("zod");
+const acceptPropertyTransfer = require("../service/acceptPropertyTransfer");
 
 
+
+const transferEmail = z.string().trim().max(254).email().toLowerCase();
 
 class PropertyController {
     static async addProperty(req, res) {
@@ -57,7 +62,6 @@ class PropertyController {
 
         // Create Default Property setting;
         await propertySettingModel.create({
-            user_id: data.id,
             property_id: property._id,
             custom_system_prompt: Constant.DEFAULT_PROMPT
         })
@@ -104,7 +108,6 @@ class PropertyController {
                     pipeline: [
                         {
                             $match: {
-                                user_id: new mongoose.Types.ObjectId(data.id),
                                 $expr: {
                                     $eq: ["$property_id", "$$propertyId"]
                                 }
@@ -156,6 +159,7 @@ class PropertyController {
             {
                 $project: {
                     secure_key: 0,
+                    vector_collection_name: 0,
                 }
             }
 
@@ -288,7 +292,7 @@ class PropertyController {
         }
 
         await ownedProperty(propertyId, data.id);
-        await propertySettingModel.updateOne({ user_id: data.id, property_id: propertyId }, {
+        await propertySettingModel.updateOne({ property_id: propertyId }, {
             $set: {
                 behaves_with_human, response_creativity, response_length,
                 language, knowledge_strictness, custom_system_prompt, tone_of_voice, behavior_equalizer
@@ -308,7 +312,6 @@ class PropertyController {
 
         await ownedProperty(propertyId, data.id);
         const getData = await propertySettingModel.findOne({
-            user_id: data.id,
             property_id: propertyId
         }).lean();
 
@@ -394,7 +397,6 @@ class PropertyController {
 
         try {
             const equalizer = await customEqualizerModel.create({
-                user_id: data.id,
                 property_id: propertyId,
                 equalizer_name, behaves_with_human,
                 response_creativity, response_length
@@ -418,7 +420,6 @@ class PropertyController {
 
         // Check exist or not
         const isExist = await customEqualizerModel.findOne({
-            user_id: data.id,
             property_id: propertyId,
             _id: new mongoose.Types.ObjectId(id)
         });
@@ -426,7 +427,7 @@ class PropertyController {
         if (!isExist) throw new ApiError(404, "Data not found")
 
         // Delete record
-        const deleteRecord = await customEqualizerModel.deleteOne({ _id: id });
+        const deleteRecord = await customEqualizerModel.deleteOne({ _id: id, property_id: propertyId });
         if (deleteRecord.deletedCount == 0)
             throw new ApiError(500, "Equalizer not deleted, Something went wrong!");
 
@@ -442,12 +443,104 @@ class PropertyController {
         await ownedProperty(propertyId, data.id);
 
         const equalizerList = await customEqualizerModel.find({
-            user_id: data.id,
             property_id: propertyId
         }).lean();
 
         return res.status(200).json({ data: equalizerList });
     }
+
+    static async propertyTransferRequest(req, res) {
+        const { email, property_id } = req.body;
+        const sender = req.data.id;
+        const parsed = transferEmail.safeParse(email);
+
+        if (!parsed.success)
+            throw new ApiError(400, "Enter a valid recipient email.");
+
+        await ownedProperty(property_id, sender);
+
+        const recipients = await userModel.find({ email: parsed.data })
+            .collation({ locale: "en", strength: 2 }).select("_id").limit(2);
+
+        if (!recipients.length)
+            throw new ApiError(404, "Recipient account not found.");
+
+        if (recipients.length > 1)
+            throw new ApiError(409, "Recipient email matches multiple accounts.");
+
+        const receiver = recipients[0]._id;
+
+        if (receiver.equals(sender))
+            throw new ApiError(400, "You already own this property.");
+
+        const invitation = { property_id, sender_user_id: sender, receiver_user_id: receiver };
+
+        try {
+            const request = await propertyTransferModel.create(invitation);
+            return res.status(201).json({ msg: "Invitation sent.", data: request });
+        } catch (error) {
+            if (error.code === 11000) throw new ApiError(409, "This user already has a pending invitation.");
+            throw error;
+        }
+    }
+
+    static async getPropertyTransferRequest(req, res) {
+        const requests = await propertyTransferModel.find({
+            receiver_user_id: req.data.id, status: { $in: ["pending", "processing"] }
+        })
+            .populate("property_id", "name user_id is_del")
+            .populate("sender_user_id", "name email")
+            .sort({ createdAt: -1 })
+            .lean();
+
+        const invitations = requests
+            .filter(({ status, sender_user_id: sender, property_id: property }) => {
+                if (!sender || !property || property.is_del || sender._id.equals(req.data.id)) return false;
+                return property.user_id.equals(sender._id)
+                    || (status === "processing" && property.user_id.equals(req.data.id));
+            })
+            .map(({ _id, property_id, sender_user_id, status, createdAt }) => ({
+                _id, status, createdAt,
+                property_id: property_id._id,
+                propertyName: property_id.name,
+                sender_user_id: sender_user_id._id,
+                senderName: sender_user_id.name,
+                senderEmail: sender_user_id.email
+            }));
+
+        return res.status(200).json({ data: invitations });
+    }
+
+    static async handlePropertyTransferAction(req, res) {
+        const { action, request_id } = req.body;
+
+        if (![0, 1, "0", "1"].includes(action) || !mongoose.isObjectIdOrHexString(request_id)) {
+            throw new ApiError(400, "Provide a valid request ID and action (0 to decline, 1 to accept).");
+        }
+
+        const invitation = {
+            _id: request_id,
+            receiver_user_id: req.data.id
+        };
+
+        const status = Number(action) === 1 ? "accepted" : "declined";
+
+        if (status === "accepted") {
+            await acceptPropertyTransfer(invitation);
+        } else {
+            const result = await propertyTransferModel.updateOne(
+                { ...invitation, status: "pending" },
+                { $set: { status } }
+            );
+
+            if (!result.matchedCount) {
+                throw new ApiError(404, "Pending invitation not found.");
+            }
+        }
+
+        return res.status(200).json({ msg: `Invitation ${status}.`, data: { request_id, status } });
+    }
+
 }
 
 

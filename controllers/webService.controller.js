@@ -48,7 +48,7 @@ class WebServiceController {
             throw new ApiError(400, "Invalid source ID");
 
         const source = await knowledgeSourceModel.findOne({
-            _id: sourceId, property_id: propertyId, user_id: req.data.id
+            _id: sourceId, property_id: propertyId
         }).select("is_crawled name");
 
         if (!source)
@@ -61,7 +61,7 @@ class WebServiceController {
         const { propertyId, type = "website", sourceId, manualContent } = req.body;
         const userId = req.data.id;
 
-        await ownedProperty(propertyId, userId);
+        const property = await ownedProperty(propertyId, userId, { vector_collection_name: 1 });
 
         const user = await userModel.findById(userId);
         if (!user)
@@ -69,14 +69,14 @@ class WebServiceController {
 
         const job = {
             userId, propertyId, type,
-            vectorCollectionName: user.vector_collection_name
+            vectorCollectionName: property.vector_collection_name || user.vector_collection_name
         };
         let source;
 
         if (type === "website") {
             if (!isObjectIdOrHexString(sourceId)) throw new ApiError(400, "Invalid source ID");
 
-            const filter = { _id: sourceId, user_id: userId, property_id: propertyId, type };
+            const filter = { _id: sourceId, property_id: propertyId, type };
             const website = await knowledgeSourceModel.findOne(filter);
 
             if (!website)
@@ -123,7 +123,7 @@ class WebServiceController {
 
             try {
                 source = await knowledgeSourceModel.create({
-                    user_id: userId, property_id: propertyId,
+                    property_id: propertyId,
                     type, name: fileName, is_crawled: "crawling"
                 });
             } catch (error) {
@@ -165,8 +165,7 @@ class WebServiceController {
             throw new ApiError(400, "A valid chat ID is required.");
         }
 
-        const property = await propertyModel.findOne({ _id: propertyId, user_id: data.id, is_del: false });
-        if (!property) throw new ApiError(404, "Property not found.");
+        const property = await ownedProperty(propertyId, data.id, { vector_collection_name: 1 });
         const userData = await userModel.findOne({ _id: data.id });
 
         // Remove form data(because of ai not guess the previous form data) also history save
@@ -179,7 +178,7 @@ class WebServiceController {
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
             embeddings,
-            { client: Qdrantclient, collectionName: userData.vector_collection_name }
+            { client: Qdrantclient, collectionName: property.vector_collection_name || userData.vector_collection_name }
         );
 
         const results = await vectorStore.similaritySearch(query, 5, {
@@ -233,7 +232,7 @@ class WebServiceController {
 
             const hookData = handoff.hook;
             const { botReply, liveChat } = await saveExchange(getIO(), {
-                userId: userData._id, propertyId, chatId, query, botReply: finalMessage.content, ip,
+                propertyId, chatId, query, botReply: finalMessage.content, ip,
                 requestAgent: handoff.requested && !hookData
             });
 
@@ -285,7 +284,7 @@ class WebServiceController {
         const property = await propertyModel.findOne({
             public_key: apiKey,
             is_del: false,
-        });
+        }).select("+vector_collection_name");
 
         if (!property) {
             throw new ApiError(400, "Invalid property requested!");
@@ -308,7 +307,7 @@ class WebServiceController {
 
         const vectorStore = await QdrantVectorStore.fromExistingCollection(
             embeddings,
-            { client: Qdrantclient, collectionName: userData.vector_collection_name }
+            { client: Qdrantclient, collectionName: property.vector_collection_name || userData.vector_collection_name }
         );
 
 
@@ -363,7 +362,7 @@ class WebServiceController {
 
             const hookData = handoff.hook;
             const { botReply, liveChat } = await saveExchange(getIO(), {
-                userId: userData._id, propertyId, chatId, query, botReply: finalMessage.content, ip,
+                propertyId, chatId, query, botReply: finalMessage.content, ip,
                 requestAgent: handoff.requested && !hookData
             });
 
@@ -410,8 +409,8 @@ class WebServiceController {
             throw new ApiError(400, "Property id is required");
         }
 
+        await ownedProperty(propertyId, data.id);
         const conversationFilter = {
-            user_id: data.id,
             property_id: propertyId,
             chat_id: { $ne: "chat_bot" }
         };
@@ -429,7 +428,7 @@ class WebServiceController {
             .sort({_id: -1})
             .populate("property_id");
 
-        res.status(200).json({
+        return res.status(200).json({
             data: conversationData,
             total: totalData,
             page: currentPage,

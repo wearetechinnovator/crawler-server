@@ -3,15 +3,11 @@ const { DEFAULT_CRAWL_PAGES, isValidPageLimit } = require("../utils/crawlPageLim
 
 
 const knowledgeSourceSchema = new mongoose.Schema({
-    user_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'user',
-        required: true
-    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',
-        required: true
+        required: true,
+        index: true
     },
     type: {
         type: String,

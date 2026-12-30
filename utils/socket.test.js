@@ -75,7 +75,7 @@ test("socket handshake binds each connection to its authorized rooms", { timeout
 
     const owner = await connect(worker, credentials);
     assert.deepEqual(crawl.sockets.sockets.get(owner.id).rooms,
-        new Set([owner.id, "property:" + propertyId, "crawl:" + propertyId]));
+        new Set([owner.id, "property:" + propertyId + ":" + id, "crawl:" + propertyId + ":" + id]));
     const customer = await connect(http, { role: "visitor", token: visitor });
     assert.deepEqual(await customer.timeout(1500).emitWithAck("visitor:join_chat"), { messages: [], status: "pending" });
     assert.deepEqual(chat.sockets.sockets.get(customer.id).rooms, new Set([customer.id, "visitor:" + queueId]));

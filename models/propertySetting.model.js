@@ -2,11 +2,6 @@ const mongoose = require('mongoose');
 
 
 const propertySettingSchema = new mongoose.Schema({
-    user_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'user',
-        required: true
-    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',

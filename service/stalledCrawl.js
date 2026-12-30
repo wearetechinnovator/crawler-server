@@ -6,7 +6,7 @@ async function recoverStalledCrawl(job, io) {
 
     const updated = await recordCrawl(false, job.data, job.timestamp);
     if (updated) {
-        io.to(`property:${job.data.propertyId}`).emit("crawl_complete", {
+        io.to(`property:${job.data.propertyId}:${job.data.userId}`).emit("crawl_complete", {
             status: false, id: job.data.knowledgeId
         });
     }

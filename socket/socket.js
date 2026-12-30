@@ -22,7 +22,8 @@ const initializeSocket = (server, service = "chat") => {
             if (service === "crawl" && role === "crawl") {
                 const claims = await authenticateAdmin(token);
                 const property = await ownedProperty(propertyId, claims.id);
-                socket.data.propertyId = String(property._id);
+                // A connected former owner must not receive jobs started by the new owner.
+                socket.data.crawlRoom = property._id + ":" + claims.id;
             } else if (service === "chat" && role === "agent") {
                 const agent = await authenticateAgent(token);
                 socket.data.inbox = agentRoom(agent._id);
@@ -43,10 +44,10 @@ const initializeSocket = (server, service = "chat") => {
     });
 
     io.on("connection", socket => {
-        const { role, propertyId, inbox, agentSession, queueId } = socket.data;
+        const { role, crawlRoom, inbox, agentSession, queueId } = socket.data;
         if (role === "crawl") {
-            socket.join("property:" + propertyId);
-            if (socket.handshake.auth.progress === true) socket.join("crawl:" + propertyId);
+            socket.join("property:" + crawlRoom);
+            if (socket.handshake.auth.progress === true) socket.join("crawl:" + crawlRoom);
             return;
         }
 

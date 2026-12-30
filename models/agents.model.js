@@ -1,15 +1,11 @@
 const mongoose = require("mongoose");
 
 const agentSchema = new mongoose.Schema({
-    user_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'user',
-        required: true
-    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',
-        required: true
+        required: true,
+        index: true
     },
     name: String,
     email: String,

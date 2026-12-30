@@ -11,6 +11,13 @@ router
     .delete(authMiddleware, PropertyController.deleteCustomEqualizer);
 
 router
+    .route('/transfer')
+    .post(authMiddleware, PropertyController.propertyTransferRequest)
+    .patch(authMiddleware, PropertyController.handlePropertyTransferAction)
+    .get(authMiddleware, PropertyController.getPropertyTransferRequest);
+
+
+router
     .route("/")
     .post(authMiddleware, PropertyController.addProperty)
     .patch(authMiddleware, PropertyController.updateProperty)
@@ -44,7 +51,6 @@ router
 router
     .route("/get-constant-prompt")
     .get(authMiddleware, PropertyController.getConstantPrompt);
-
 
 
 module.exports = router;

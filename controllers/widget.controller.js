@@ -2,7 +2,6 @@ const widgetSettingModel = require("../models/widgetSettings.model");
 const ApiError = require("../utils/ApiError");
 const saveImage = require("../utils/managedImage");
 const ownedProperty = require("../utils/ownedProperty");
-const propertyModel = require("../models/property.model");
 const checkWidgetApiKey = require("../utils/checkWidgetApiKey");
 
 
@@ -29,7 +28,7 @@ class WidgetController {
 
         await ownedProperty(propertyId, data.id);
 
-        const filter = { user_id: data.id, property_id: propertyId };
+        const filter = { property_id: propertyId };
         const widgetSetting = await widgetSettingModel.findOne(filter);
         const savedLogo = await saveImage({
             previous: widgetSetting?.header_logo, image: header_logo,
@@ -64,7 +63,7 @@ class WidgetController {
         const data = req.data; // from auth middleware;
 
         await ownedProperty(propertyId, data.id);
-        const getSetting = await widgetSettingModel.findOne({ user_id: data.id, property_id: propertyId });
+        const getSetting = await widgetSettingModel.findOne({ property_id: propertyId });
 
         return res.status(200).json({ data: getSetting || {} });
     }
@@ -79,7 +78,6 @@ class WidgetController {
 
         const propertyId = property._id;
         const getSetting = await widgetSettingModel.findOne({
-            user_id: property.user_id,
             property_id: propertyId
         });
 

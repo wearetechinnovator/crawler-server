@@ -43,7 +43,7 @@ const worker = new Worker("crawler", async (job) => {
                 concurrency: 5,
                 chunkSize: 1500,
                 chunkOverlap: 300,
-                propertyId: data.propertyId,
+                crawlRoom: data.propertyId + ":" + data.userId,
                 sourceId: data.knowledgeId
             });
 
@@ -94,7 +94,7 @@ const worker = new Worker("crawler", async (job) => {
         try {
             await recordCrawl(success, { ...data, count: totalCount, crawledUrl });
             
-            io.to(`property:${data.propertyId}`).emit("crawl_complete", {
+            io.to(`property:${data.propertyId}:${data.userId}`).emit("crawl_complete", {
                 status: success, id: data.knowledgeId
             });
         } finally {

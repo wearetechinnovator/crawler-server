@@ -5,12 +5,15 @@ const propertySchema = new mongoose.Schema({
     user_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'user',
-        required: true
+        required: true,
+        index: true
     },
     name: String,
     business_type: String,
     custom_type: String,
     secure_key: String,
+    // After a transfer, keep using the original property-filtered vector index.
+    vector_collection_name: { type: String, select: false },
     property_phone: String,
     property_whatsapp: String,
     property_email: String,

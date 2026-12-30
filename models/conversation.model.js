@@ -2,15 +2,11 @@ const mongoose = require("mongoose");
 
 
 const conversationSchema = new mongoose.Schema({
-    user_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'user',
-        required: true
-    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',
-        required: true
+        required: true,
+        index: true
     },
     chat_id: {
         type: String,
@@ -35,7 +31,7 @@ const conversationSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 conversationSchema.index(
-    { user_id: 1, property_id: 1, chat_id: 1 },
+    { property_id: 1, chat_id: 1 },
     {
         unique: true,
         partialFilterExpression: { chat_id: { $type: "string" } }

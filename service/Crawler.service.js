@@ -11,7 +11,7 @@ const loadingText = /^loading[\s.\u2026]*$/i;
 
 class Crawler {
     constructor(options = {}) {
-        this.propertyId = options.propertyId;
+        this.crawlRoom = options.crawlRoom;
         this.sourceId = options.sourceId;
 
         this.startUrl = this.normalizeUrl(options.startUrl);
@@ -264,19 +264,19 @@ class Crawler {
         return chunks;
     }
 
-    sendProgress(propertyId, url) {
+    sendProgress(url) {
         try {
             const io = getIO();
-            io.to(`crawl:${propertyId}`).emit("page_crawling", { url, sourceId: this.sourceId });
+            io.to(`crawl:${this.crawlRoom}`).emit("page_crawling", { url, sourceId: this.sourceId });
         } catch (err) {
             console.error("Socket Error:", err.message);
         }
     }
 
-    sendViaSocket({ propertyId, name, data }) {
+    sendViaSocket({ name, data }) {
         try {
             const io = getIO();
-            io.to(`crawl:${propertyId}`).emit(name, { ...data, sourceId: this.sourceId });
+            io.to(`crawl:${this.crawlRoom}`).emit(name, { ...data, sourceId: this.sourceId });
         } catch (err) {
             console.error("Socket Error:", err.message);
         }
@@ -295,7 +295,7 @@ class Crawler {
 
         const startTime = Date.now();
 
-        this.sendProgress(this.propertyId, url);
+        this.sendProgress(url);
 
         const page = await this.context.newPage();
 
@@ -316,7 +316,6 @@ class Crawler {
 
             if (!this.siteInfoSend) {
                 this.sendViaSocket({
-                    propertyId: this.propertyId,
                     name: "siteInfo",
                     data: {
                         title, favicon, status: response.status(),

@@ -11,7 +11,7 @@ module.exports = async function recordCrawl(success, data, stalledJobTimestamp) 
     }
 
     const filter = {
-        _id: data.knowledgeId, user_id: data.userId, property_id: data.propertyId
+        _id: data.knowledgeId, property_id: data.propertyId
     };
 
     if (stalledJobTimestamp !== undefined) {
@@ -27,7 +27,7 @@ module.exports = async function recordCrawl(success, data, stalledJobTimestamp) 
 
     try {
         await crawlLogModel.create({
-            user_id: data.userId, property_id: data.propertyId, website_url: data.url,
+            property_id: data.propertyId, website_url: data.url,
             type: data.type, crawl_status: status
         });
     } catch (error) {

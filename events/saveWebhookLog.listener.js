@@ -8,7 +8,6 @@ eventEmitter.on("webhook.executed", async ({ hook, response }) => {
         const isSuccess = response.status >= 200 && response.status < 300;
 
         await webhookLogModel.create({
-            user_id: new mongoose.Types.ObjectId(String(hook.user_id)),
             property_id: new mongoose.Types.ObjectId(String(hook.property_id)),
             webhook_id: new mongoose.Types.ObjectId(String(hook._id)),
             status_code: response.status,

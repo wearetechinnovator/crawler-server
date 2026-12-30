@@ -57,7 +57,7 @@ test("OTP expiry, retries, role isolation and single-use password resets", {
     const password = await bcrypt.hash("old-password", 4);
     const user = await User.create({ email: email.toUpperCase(), password });
     await User.collection.updateOne({ _id: user._id }, { $unset: { sessionVersion: 1 } });
-    const staff = await Agent.create({ user_id: user._id, property_id: new mongoose.Types.ObjectId(), email, password });
+    const staff = await Agent.create({ property_id: new mongoose.Types.ObjectId(), email, password });
 
     const app = express();
     app.use(express.json());

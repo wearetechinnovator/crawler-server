@@ -11,13 +11,13 @@ test("terminal stalls clear only the matching in-progress source and notify it o
         data: { propertyId: "p", knowledgeId: "s", userId: "u", type: "website" }
     };
     const emit = t.mock.fn();
-    const io = { to(room) { assert.equal(room, "property:p"); return { emit }; } };
+    const io = { to(room) { assert.equal(room, "property:p:u"); return { emit }; } };
     const log = t.mock.method(Log, "create", async () => {});
     let state = "crawling";
     let updatedAt = job.timestamp + 1;
     const update = t.mock.method(Source, "updateOne", async (filter, changes) => {
         assert.deepEqual(filter, {
-            _id: "s", property_id: "p", user_id: "u", is_crawled: "crawling",
+            _id: "s", property_id: "p", is_crawled: "crawling",
             updatedAt: { $lte: new Date(job.timestamp) }
         });
         if (filter.is_crawled !== state || updatedAt > filter.updatedAt.$lte) return { matchedCount: 0 };

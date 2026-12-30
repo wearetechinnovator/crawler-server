@@ -9,13 +9,14 @@ const Property = require("../models/property.model");
 const Source = require("../models/knowledgeSource.model");
 const Widget = require("./widget.controller");
 const Properties = require("./property.controller");
+const { DEFAULT_CRAWL_PAGES } = require("../utils/crawlPageLimit");
 const recordCrawl = require("../events/crawlLog.listner");
 const reply = { status() { return this; }, json(value) { return value; } };
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
 test("admin settings and knowledge sources stay scoped to the active property", {
-    skip: process.env.CHAT_TEST_MONGO !== "1"
+    skip: !process.env.CHAT_TEST_MONGO_PORT
 }, async t => {
     const name = "quanto_workspace_test_" + randomUUID();
     const stub = (id, value) => {
@@ -38,7 +39,9 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         if (mongoose.connection.name === name) await mongoose.connection.dropDatabase();
         await mongoose.disconnect();
     });
-    await mongoose.connect("mongodb://127.0.0.1:27017/" + name, { serverSelectionTimeoutMS: 3000 });
+    const port = Number(process.env.CHAT_TEST_MONGO_PORT);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 27017);
+    await mongoose.connect("mongodb://127.0.0.1:" + port + "/" + name, { serverSelectionTimeoutMS: 3000 });
     const owner = await User.create({ name: "Owner", phone: 1234567890 });
     const other = new mongoose.Types.ObjectId();
     const property = await Property.create({ user_id: owner._id, public_key: randomUUID() });
@@ -92,7 +95,7 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         const sourceId = String(site._id);
         await assert.rejects(add("https://example.org/other"), { status: 409 });
         const { data: defaultSite } = await add("https://example.net");
-        assert.equal(defaultSite.max_page, 500);
+        assert.equal(defaultSite.max_page, DEFAULT_CRAWL_PAGES);
         const list = await Knowledge.getSource({ data, query: { propertyId, page: 2, limit: 1 } }, reply);
         assert.equal(list.total, 2);
         assert.equal(String(list.data[0]._id), sourceId);
@@ -127,6 +130,21 @@ test("admin settings and knowledge sources stay scoped to the active property", 
         await Knowledge.deleteSource(request({ sourceId, type: "pdf" }), reply);
         assert.equal(removeVectors.mock.calls[0].arguments[1].filter.must[1].match.value, "website");
         assert.equal(await Source.findById(sourceId), null);
+    });
+
+    await t.test("source changes and conversation reads follow the current property owner", async () => {
+        const source = await Source.create({ property_id: property._id, type: "website", max_page: 8 });
+        const body = { propertyId, source_id: source.id, max_page: 11 };
+        const read = id => Web.getConversation({ data: { id }, params: { propertyId }, query: {} }, reply);
+        await assert.rejects(Knowledge.updatKnowledgeInfo({ ...foreign, body }, reply), { status: 404 });
+        await assert.rejects(read(foreign.data.id), { status: 404 });
+        await Knowledge.updatKnowledgeInfo({ data, body }, reply);
+        await recordCrawl(true, { propertyId, knowledgeId: source.id, type: "website", crawledUrl: ["url"] });
+        const saved = await Source.collection.findOne({ _id: source._id });
+        assert.equal(saved.max_page, 11);
+        assert.equal(saved.is_crawled, "crawled");
+        assert.equal(saved.user_id, undefined);
+        assert.equal((await read(data.id)).total, 0);
     });
 
     await t.test("malformed chat history is rejected before model calls", async () => {

@@ -1,11 +1,6 @@
 const mongoose = require("mongoose");
 
 const masterSearchSchema = new mongoose.Schema({
-    user_id: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'user',
-        required: true
-    },
     property_id: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'property',
@@ -16,11 +11,11 @@ const masterSearchSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
-    trigger_id: {
+    trigger_class: {
         type: String,
         default: null
     },
-    default_search_field_id: {
+    default_search_field_class: {
         type: String,
         default: null
     },
@@ -35,12 +30,23 @@ const masterSearchSchema = new mongoose.Schema({
     window_type: {
         type: String,
         enum: ['full', 'small'],
-        defualt: 'full'
+        default: 'full'
     }
 }, { timestamps: true });
 
-// Only legacy records stored the whole list as a comma-separated string.
 masterSearchSchema.pre("init", function (data) {
+    // Reuse old names as classes until the property saves its new settings.
+    // An explicitly cleared class must not restore a previous ID.
+    if (data.trigger_class === undefined && data.trigger_id) {
+        data.trigger_class = data.trigger_id.trim().replace(/^#/, "");
+    }
+    if (data.default_search_field_class === undefined && data.default_search_field_id) {
+        data.default_search_field_class = data.default_search_field_id.trim().replace(/^#/, "");
+    }
+    delete data.trigger_id;
+    delete data.default_search_field_id;
+
+    // Only legacy records stored the whole list as a comma-separated string.
     if (typeof data.suggest_questions === "string") {
         data.suggest_questions = data.suggest_questions.split(",").map(q => q.trim()).filter(Boolean);
     } else if (data.suggest_questions == null) {

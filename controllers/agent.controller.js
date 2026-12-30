@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const { randomUUID } = require("node:crypto");
-const propertyModel = require("../models/property.model");
+const ownedProperty = require("../utils/ownedProperty");
 const agentChatQueueModel = require("../models/agentChatQueue.model");
 const agentModel = require("../models/agents.model");
 const ApiError = require("../utils/ApiError");
@@ -48,7 +48,7 @@ async function activeChat(agent) {
     if (!queue) return null;
 
     const conversation = await conversationModel.findOne({
-        _id: queue.conversation_id, property_id: agent.property_id, user_id: agent.user_id
+        _id: queue.conversation_id, property_id: agent.property_id
     }, { messages: 1 });
 
     if (!conversation) return null;
@@ -78,8 +78,7 @@ class AgentController {
             throw new ApiError(400, "required fields are empty");
         }
 
-        const property = await propertyModel.exists({ _id: propertyId, user_id: data.id, is_del: false });
-        if (!property) throw new ApiError(404, "Property not found.");
+        await ownedProperty(propertyId, data.id);
         const isExist = await agentModel.findOne({ email: email.trim() }).collation(emailCollation);
         if (isExist) {
             throw new ApiError(409, "This agent already exist.");
@@ -91,7 +90,6 @@ class AgentController {
 
         // insert data;
         const insert = await agentModel.create({
-            user_id: data.id,
             property_id: propertyId,
             password: hashPass,
             name, email: email.trim(), phone, address
@@ -109,9 +107,10 @@ class AgentController {
         const id = req.params.id;
         const data = req.data; // from auth middleware;
 
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid agent ID");
         const agent = await agentModel.findOne({
             _id: id,
-            user_id: data.id
+            property_id: await ownedProperty.scope(data.id)
         }).select("-password");
 
         if (!agent) {
@@ -137,9 +136,8 @@ class AgentController {
 
         const data = req.data; // from auth middleware;
 
-        const agentData = await agentModel.find({
-            user_id: data.id, property_id: propertyId
-        }).select("-password").sort({ _id: -1 })
+        await ownedProperty(propertyId, data.id);
+        const agentData = await agentModel.find({ property_id: propertyId }).select("-password").sort({ _id: -1 })
 
 
         return res.status(200).json({ data: agentData });
@@ -153,7 +151,8 @@ class AgentController {
             throw new ApiError(400, "required fields are empty");
         }
 
-        // is exists;
+        await ownedProperty(propertyId, data.id);
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid agent ID");
         const isExist = await agentModel.findOne({
             email: email.trim(),
             _id: {
@@ -165,7 +164,7 @@ class AgentController {
         }
 
         const active = status === true || status === "true";
-        const update = await agentModel.updateOne({ _id: id, user_id: data.id, property_id: propertyId }, {
+        const update = await agentModel.updateOne({ _id: id, property_id: propertyId }, {
             $set: {
                 name, email: email.trim(), phone, address,
                 status: active
@@ -195,9 +194,9 @@ class AgentController {
         const id = req.params.id;
         const data = req.data; // from auth middleware;
 
-        // remove
+        if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid agent ID");
         const remove = await agentModel.deleteOne({
-            user_id: data.id,
+            property_id: await ownedProperty.scope(data.id),
             _id: id
         })
 
@@ -435,7 +434,6 @@ class AgentController {
             // Older queue entries may predate the conversation's liveQueueId.
             const conversation = await conversationModel.findOneAndUpdate({
                 _id: queue.conversation_id,
-                user_id: agent.user_id,
                 property_id: agent.property_id,
                 liveQueueId: {
                     $in: [null, queue._id]

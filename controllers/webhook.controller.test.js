@@ -100,6 +100,7 @@ const response = () => ({
 });
 
 test("add and edit reject broken payload, header, URL and mapping settings", async t => {
+    t.mock.method(propertyModel, "exists", async () => ({ _id: propertyId }));
     t.mock.method(webhookModel, "findOne", async () => ({ property_id: propertyId }));
     const field = { field_name: "slot", field_label: "Slot", placeholder: "When?", type: "time" };
     const body = {
@@ -120,25 +121,29 @@ test("add and edit reject broken payload, header, URL and mapping settings", asy
 });
 
 test("deleted or unavailable hooks return 404 for edit and repeated delete", async t => {
+    const owned = t.mock.method(propertyModel, "distinct", async () => [propertyId]);
     const find = t.mock.method(webhookModel, "findOne", () => ({ lean: async () => null }));
     const update = t.mock.method(webhookModel, "updateOne", async () => ({ modifiedCount: 0 }));
     const req = { params: { id: hookId }, data: { id: userId } };
     await assert.rejects(WebHookController.getSingleHook(req, response()), { status: 404 });
     await assert.rejects(WebHookController.deleteHook(req, response()), { status: 404 });
+    assert.deepEqual(owned.mock.calls[0].arguments, ["_id", { user_id: userId, is_del: false }]);
     for (const operation of [find, update]) {
-        assert.deepEqual(operation.mock.calls[0].arguments[0], { _id: hookId, user_id: userId, is_del: false });
+        assert.deepEqual(operation.mock.calls[0].arguments[0], { _id: hookId, property_id: { $in: [propertyId] }, is_del: false });
     }
 });
 
 test("webhook report scopes totals by property and handles empty and rounded rates", async t => {
+    const owned = t.mock.method(propertyModel, "exists", async () => ({ _id: propertyId }));
     const count = t.mock.method(webhookModel, "countDocuments", async () => 2);
     const totals = t.mock.method(webhookLogModel, "aggregate", async () => []);
     const req = { query: { propertyId }, data: { id: userId } };
     const res = response();
     await WebHookController.webhookReport(req, res);
-    assert.deepEqual(count.mock.calls[0].arguments[0], { user_id: userId, property_id: propertyId, is_del: false, status: "true" });
+    assert.deepEqual(count.mock.calls[0].arguments[0], { property_id: propertyId, is_del: false, status: "true" });
     const { $match } = totals.mock.calls[0].arguments[0][0];
-    assert.equal(String($match.user_id), userId);
+    assert.deepEqual(owned.mock.calls[0].arguments[0], { _id: propertyId, user_id: userId, is_del: false });
+    assert.equal($match.user_id, undefined);
     assert.equal(String($match.property_id), propertyId);
     assert.deepEqual(res.body, {
         activeHooks: 2, totalDelivery: 0, successDelivery: 0, failDelivery: 0, successPercentage: 0, failPercentage: 0

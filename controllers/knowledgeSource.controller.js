@@ -52,7 +52,7 @@ class KnowledgeSourceController {
 
             sourceName = url.origin;
             const existing = await knowledgeSourceModel.exists({
-                user_id: data.id, property_id: propertyId, type, name: sourceName
+                property_id: propertyId, type, name: sourceName
             });
 
             if (existing)
@@ -62,7 +62,6 @@ class KnowledgeSourceController {
         }
 
         const insert = await knowledgeSourceModel.create({
-            user_id: data.id,
             property_id: propertyId,
             name: sourceName,
             type,
@@ -91,7 +90,7 @@ class KnowledgeSourceController {
             throw new ApiError(400, "Invalid page or limit");
         }
 
-        const filter = { property_id: propertyId, user_id: data.id };
+        const filter = { property_id: propertyId };
 
         const [sources, total] = await Promise.all([
             knowledgeSourceModel.find(filter).sort({ _id: -1 }).skip(skip).limit(limit),
@@ -105,12 +104,12 @@ class KnowledgeSourceController {
         const { sourceId, propertyId } = req.body;
         const data = req.data; // from auth middleware
 
-        await ownedProperty(propertyId, data.id);
+        const property = await ownedProperty(propertyId, data.id, { vector_collection_name: 1 });
 
         if (!mongoose.isObjectIdOrHexString(sourceId))
             throw new ApiError(400, "Invalid source ID");
 
-        const filter = { _id: sourceId, user_id: data.id, property_id: propertyId };
+        const filter = { _id: sourceId, property_id: propertyId };
 
         const source = await knowledgeSourceModel.findOne(filter);
         if (!source)
@@ -123,7 +122,7 @@ class KnowledgeSourceController {
         if (!userData)
             throw new ApiError(404, "User not found");
 
-        await Qdrantclient.delete(userData.vector_collection_name, {
+        await Qdrantclient.delete(property.vector_collection_name || userData.vector_collection_name, {
             wait: true,
             filter: { must: sourceConditions(propertyId, source.type, sourceId) }
         });
@@ -142,7 +141,7 @@ class KnowledgeSourceController {
 
         if (!mongoose.isObjectIdOrHexString(id)) throw new ApiError(400, "Invalid source ID");
         const knowledgeSource = await knowledgeSourceModel.findOne({
-            _id: id, user_id: data.id, type: "website"
+            _id: id, type: "website", property_id: await ownedProperty.scope(data.id)
         });
 
 
@@ -150,7 +149,6 @@ class KnowledgeSourceController {
             throw new ApiError(404, "knowledgeSource not found");
         }
 
-        await ownedProperty(knowledgeSource.property_id, data.id);
         return res.attachment(VERIFICATION_FILE).json({ secure_key: knowledgeSource.secure_key });
     }
 
@@ -163,7 +161,7 @@ class KnowledgeSourceController {
         }
 
         const knowledgeSource = await knowledgeSourceModel.findOne({
-            user_id: data.id, type: "website",
+            type: "website", property_id: await ownedProperty.scope(data.id),
             _id: sourceId
         });
 
@@ -171,15 +169,15 @@ class KnowledgeSourceController {
             throw new ApiError(404, "Knowledge not found");
         }
 
-        await ownedProperty(knowledgeSource.property_id, data.id);
         const isVerify = await websiteVerification(knowledgeSource);
 
         if (!isVerify) {
             throw new ApiError(422, "Website verification failed. Check the verification file.");
         }
 
-        // Change verify status
-        await knowledgeSourceModel.updateOne({ _id: sourceId, user_id: data.id }, {
+        // Verification may have taken long enough for ownership to change.
+        await ownedProperty(knowledgeSource.property_id, data.id);
+        await knowledgeSourceModel.updateOne({ _id: sourceId, property_id: knowledgeSource.property_id }, {
             $set: {
                 is_verified: true
             }
@@ -195,14 +193,9 @@ class KnowledgeSourceController {
             return res.status(400).json({ err: "Required fields are empty!" });
         }
 
-        // Check sourceid exist or not;
-        const isExist = await knowledgeSourceModel.findOne({ _id: source_id });
-        if (!isExist) {
-            throw new ApiError(404, "Knowledge source not found!")
-        }
-
-        // Update data
-        const updateKnowledge = await knowledgeSourceModel.updateOne({ _id: source_id }, {
+        await ownedProperty(propertyId, req.data.id);
+        if (!mongoose.isObjectIdOrHexString(source_id)) throw new ApiError(400, "Invalid source ID");
+        const updateKnowledge = await knowledgeSourceModel.updateOne({ _id: source_id, property_id: propertyId }, {
             $set: {
                 max_page
             }
