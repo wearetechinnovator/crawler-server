@@ -3,6 +3,7 @@ const ApiError = require("./ApiError");
 
 module.exports = async function checkWidgetApiKey(apiKey) {
     if (typeof apiKey !== "string" || !apiKey.trim()) throw new ApiError(400, "Invalid API key");
+    
     const property = await propertyModel.findOne({
         public_key: apiKey,
         is_del: false,
