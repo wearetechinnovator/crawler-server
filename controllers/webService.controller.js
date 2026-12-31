@@ -71,6 +71,7 @@ class WebServiceController {
             userId, propertyId, type,
             vectorCollectionName: property.vector_collection_name || user.vector_collection_name
         };
+
         let source;
 
         if (type === "website") {
@@ -104,15 +105,17 @@ class WebServiceController {
             let { base64FileData, fileName } = req.body;
 
             if (type === "manual") {
-                if (typeof manualContent !== "string" || !manualContent.trim())
+                if (typeof manualContent !== "string" || !manualContent.trim()) {
                     throw new ApiError(400, "Text is required");
+                }
 
                 base64FileData = "data:text/plain;base64," + Buffer.from(manualContent).toString("base64");
                 fileName = fileName || "Manual text";
             }
 
-            if (typeof fileName !== "string" || !fileName.trim())
+            if (typeof fileName !== "string" || !fileName.trim()) {
                 throw new ApiError(400, "File name is required");
+            }
 
             const file = await saveFile(base64FileData, type, formats[type], fileName);
 
@@ -258,9 +261,9 @@ class WebServiceController {
                     type: "msg"
                 });
             }
-            
-            if(err?.status === 429){
-                throw Error("Rate limit reached")
+
+            if (err?.status === 429) {
+                return res.status(429).json({ err: "Rate Limit Exceeded, Please wait some time" })
             }
         }
     }
@@ -268,7 +271,9 @@ class WebServiceController {
     // For public widget (chatbot)
     static async queryBot(req, res) {
         const { query, history, apiKey, chatId } = req.body;
+
         if (typeof apiKey !== "string" || !apiKey.trim()) throw new ApiError(400, "Invalid API key");
+
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
         let groqKey = process.env.GROQ_API_KEY
 
@@ -280,7 +285,6 @@ class WebServiceController {
             throw new ApiError(400, "A valid chat ID is required.");
         }
 
-        // Get Property
         const property = await propertyModel.findOne({
             public_key: apiKey,
             is_del: false,
@@ -396,6 +400,120 @@ class WebServiceController {
         }
     }
 
+    static async queryPublicApi(req, res) {
+        const { query, history, apiKey, chatId } = req.body;
+
+        if (typeof apiKey !== "string" || !apiKey.trim()) throw new ApiError(400, "Invalid API key");
+
+        const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+        let groqKey = process.env.GROQ_API_KEY
+
+        if (typeof query !== "string" || !query.trim()) {
+            throw new ApiError(400, "Query is required");
+        }
+
+        if (typeof chatId !== "string" || !chatId.trim() || chatId.length > 128) {
+            throw new ApiError(400, "A valid chat ID is required.");
+        }
+
+        const property = await propertyModel.findOne({
+            public_key: apiKey,
+            is_del: false,
+        }).select("+vector_collection_name");
+
+        if (!property) {
+            throw new ApiError(400, "Invalid property requested!");
+        }
+
+        const propertyId = property._id;
+
+        // Get user data
+        const userData = await userModel.findOne({ _id: property.user_id });
+
+        const embeddings = new HuggingFaceTransformersEmbeddings({
+            model: "Xenova/all-MiniLM-L6-v2",
+            pretrainedOptions: { dtype: "fp32" }
+        });
+
+
+        const vectorStore = await QdrantVectorStore.fromExistingCollection(
+            embeddings,
+            {
+                client: Qdrantclient,
+                collectionName: property.vector_collection_name || userData.vector_collection_name
+            }
+        );
+
+
+        const results = await vectorStore.similaritySearch(query, 5, {
+            must: [
+                {
+                    key: "metadata.propertyId",
+                    match: { value: propertyId.toString() }
+                }
+            ]
+        });
+
+        const context = results.map((doc) => doc.pageContent).join("\n\n");
+
+        try {
+            const llm = new ChatGroq({
+                model: "openai/gpt-oss-20b",
+                apiKey: groqKey,
+            });
+
+            const systemPrompt = await generatePrompt(propertyId);
+
+            const response = await llm.invoke({
+                messages: [
+                    {
+                        role: "system",
+                        content: ` ${systemPrompt}
+
+                            Previous Chat History:
+                            ${JSON.stringify(history)}
+
+                            Context:
+                            ${context}`
+                    },
+                    {
+                        role: "user",
+                        content: query
+                    }
+                ]
+            });
+
+            const finalMessage = response.messages[response.messages.length - 1];
+
+            const { botReply } = await saveExchange(getIO(), {
+                propertyId, chatId, query, botReply: finalMessage.content, ip,
+            });
+
+            return res.status(200).json({
+                data: {
+                    query,
+                    message: botReply,
+                }
+            });
+
+        } catch (err) {
+            console.log(err);
+            if (err?.status === 429) {
+                return res.status(429).json({ err: "Rate Limit Exceeded, Please wait some time" })
+            }
+
+            else if (err?.status === 400) {
+                return res.status(200).json({
+                    msg: "Query executed successfully",
+                    data: "I'm sorry, but I couldn't find the requested information in the currently available data. The information provided does not contain enough relevant details to give you an accurate and reliable answer. Please provide additional information or update the available data, and I'll be happy to assist you further.",
+                    hook: null,
+                    type: "msg"
+                });
+            }
+            throw err;
+        }
+    }
+
     static async getConversation(req, res) {
         const { propertyId } = req.params;
         const {
@@ -425,7 +543,7 @@ class WebServiceController {
         const conversationData = await conversationModel.find(conversationFilter)
             .skip(skip)
             .limit(Number(limit))
-            .sort({_id: -1})
+            .sort({ _id: -1 })
             .populate("property_id");
 
         return res.status(200).json({

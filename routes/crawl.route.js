@@ -20,6 +20,10 @@ router
     .post(WebServiceController.queryBot);
 
 router
+    .route("/public-chat")
+    .post(WebServiceController.queryPublicApi);
+
+router
     .route("/get-conversation/:propertyId")
     .get(authMiddleware, WebServiceController.getConversation);
 

@@ -28,7 +28,7 @@ class PropertyController {
     static async addProperty(req, res) {
         const {
             name, business_type, custom_type, property_phone,
-            property_whatsapp, property_email, allowed_domains = []
+            property_whatsapp, property_email, allowed_origins = []
         } = req.body;
         const data = req.data; // from auth middleware;
 
@@ -57,7 +57,7 @@ class PropertyController {
             user_id: data.id,
             name, business_type, secure_key, public_key,
             custom_type, property_phone, property_whatsapp, property_email,
-            allowed_domains: parseDomains(allowed_domains)
+            allowed_origins: parseDomains(allowed_origins)
         });
 
         if (!property) {
@@ -203,11 +203,11 @@ class PropertyController {
     static async updateProperty(req, res) {
         const {
             name, business_type, id, property_phone,
-            property_whatsapp, property_email, allowed_domains
+            property_whatsapp, property_email, allowed_origins
         } = req.body;
         const data = req.data; // from auth middleware;
 
-        const updateGeneral = allowed_domains === undefined || name !== undefined || business_type !== undefined;
+        const updateGeneral = allowed_origins === undefined || name !== undefined || business_type !== undefined;
         if (!id || (updateGeneral && (!name || !business_type))) {
             throw new ApiError(400, "Fill the all requires.");
         }
@@ -217,8 +217,8 @@ class PropertyController {
             property_whatsapp, property_email
         } : {};
 
-        if (allowed_domains !== undefined) {
-            changes.allowed_domains = parseDomains(allowed_domains);
+        if (allowed_origins !== undefined) {
+            changes.allowed_origins = parseDomains(allowed_origins);
         }
 
         const updateProperty = await propertyModel.updateOne(

@@ -6,6 +6,29 @@ const checkWidgetApiKey = require("../utils/checkWidgetApiKey");
 
 
 class WidgetController {
+    static async verifyOrigin(req, res) {
+        const { apiKey } = req.body;
+        const origin = req.get("Origin");
+
+
+        if (!apiKey) {
+            throw new ApiError(400, "API key is required");
+        }
+
+        if (!origin || origin === "null") {
+            throw new ApiError(403, "Invalid origin");
+        }
+
+        const propertyData = await checkWidgetApiKey(apiKey);
+        const allowedOrigins = propertyData.allowed_origins || [];
+
+        if (!allowedOrigins.includes(origin)) {
+            throw new ApiError(403, "Invalid origin, this origin not allowed for embed this chatbot")
+        }
+
+        return res.status(200).json({ success: true });
+    }
+
     static async updateSetting(req, res) {
         const {
             propertyId,
@@ -72,7 +95,7 @@ class WidgetController {
         const { apiKey } = req.params;
 
         if (!apiKey) throw new ApiError(401, "Invalid API key");
-        
+
         const property = await checkWidgetApiKey(apiKey)
 
 
@@ -84,7 +107,7 @@ class WidgetController {
         const settings = getSetting || new widgetSettingModel();
         const publicSettings = settings.toObject();
         for (const key of ["_id", "__v", "user_id", "property_id"]) delete publicSettings[key];
-        
+
         return res.status(200).json({ data: publicSettings });
     }
 }

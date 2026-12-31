@@ -9,6 +9,7 @@ const { VERIFICATION_FILE } = require("../utils/Constant");
 const { websiteVerification } = require('../service/websiteVerification');
 const { sourceConditions } = require("../service/crawlIndex");
 const { isValidPageLimit } = require("../utils/crawlPageLimit");
+const propertyModel = require('../models/property.model');
 
 
 
@@ -38,8 +39,8 @@ class KnowledgeSourceController {
                     throw new ApiError(400, "Max pages must be a whole number of at least 1.");
                 }
             }
-            let url;
 
+            let url;
             try {
                 url = new URL(sourceName);
             } catch {
@@ -55,10 +56,20 @@ class KnowledgeSourceController {
                 property_id: propertyId, type, name: sourceName
             });
 
-            if (existing)
-                throw new ApiError(409, "Website already exists.");
+            if (existing) throw new ApiError(409, "Website already exists.");
 
             secure_key = crypto.randomBytes(24).toString("hex");
+
+            
+            // Save origin in property allowed_origins;
+            try {
+                await propertyModel.updateOne(
+                    { _id: propertyId },
+                    { $addToSet: { allowed_origins: sourceName } }
+                );
+            }catch(err){
+                console.log("During Knowledge source create origin not set in property");
+            }   
         }
 
         const insert = await knowledgeSourceModel.create({
@@ -205,7 +216,7 @@ class KnowledgeSourceController {
             throw new ApiError(404, "Knowledge source not update, something went wrong!")
         }
 
-        return res.status(200).json({msg: "Knowledge sourace update successfully"});
+        return res.status(200).json({ msg: "Knowledge sourace update successfully" });
     }
 }
 

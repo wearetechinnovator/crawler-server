@@ -1,6 +1,7 @@
 const crawlLogModel = require("../models/crawlLog.model");
 const knowledgeSourceModel = require("../models/knowledgeSource.model");
 
+
 module.exports = async function recordCrawl(success, data, stalledJobTimestamp) {
     const status = success ? "crawled" : "failed";
     const changes = { is_crawled: status };

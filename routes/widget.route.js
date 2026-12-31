@@ -15,5 +15,10 @@ router
     .route("/get-settings-widget/:apiKey") //For Widget
     .get(WidgetController.getSettingForWidget);
 
+router
+    .route("/verify-origin")
+    .post(WidgetController.verifyOrigin);
+
+
 
 module.exports = router;

@@ -31,4 +31,6 @@ const webhookCallLimit = rateLimit({
     }
 });
 
-module.exports = { loginLimit, recoveryLimit, webhookCallLimit };
+module.exports = { 
+    loginLimit, recoveryLimit, webhookCallLimit 
+};
