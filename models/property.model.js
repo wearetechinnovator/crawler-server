@@ -17,6 +17,7 @@ const propertySchema = new mongoose.Schema({
     property_phone: String,
     property_whatsapp: String,
     property_email: String,
+    allowed_domains: Array,
     public_key: {
         type: String,
         index: true

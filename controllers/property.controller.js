@@ -16,12 +16,19 @@ const acceptPropertyTransfer = require("../service/acceptPropertyTransfer");
 
 
 const transferEmail = z.string().trim().max(254).email().toLowerCase();
+const domainList = z.array(z.string().trim().min(1));
+
+function parseDomains(value) {
+    const result = domainList.safeParse(value);
+    if (!result.success) throw new ApiError(400, "Allowed domains must be a list of non-empty strings.");
+    return result.data;
+}
 
 class PropertyController {
     static async addProperty(req, res) {
         const {
-            name, business_type, custom_type,
-            property_phone, property_whatsapp, property_email
+            name, business_type, custom_type, property_phone,
+            property_whatsapp, property_email, allowed_domains = []
         } = req.body;
         const data = req.data; // from auth middleware;
 
@@ -48,12 +55,9 @@ class PropertyController {
 
         const property = await propertyModel.create({
             user_id: data.id,
-            name,
-            business_type,
-            secure_key,
-            public_key,
-            custom_type,
-            property_phone, property_whatsapp, property_email
+            name, business_type, secure_key, public_key,
+            custom_type, property_phone, property_whatsapp, property_email,
+            allowed_domains: parseDomains(allowed_domains)
         });
 
         if (!property) {
@@ -198,22 +202,29 @@ class PropertyController {
 
     static async updateProperty(req, res) {
         const {
-            name, business_type, id,
-            property_phone, property_whatsapp, property_email
+            name, business_type, id, property_phone,
+            property_whatsapp, property_email, allowed_domains
         } = req.body;
         const data = req.data; // from auth middleware;
 
-        if (!name || !id || !business_type) {
+        const updateGeneral = allowed_domains === undefined || name !== undefined || business_type !== undefined;
+        if (!id || (updateGeneral && (!name || !business_type))) {
             throw new ApiError(400, "Fill the all requires.");
         }
 
-        const updateProperty = await propertyModel.updateOne({ _id: id, user_id: data.id, is_del: false }, {
-            $set: {
-                name: name,
-                business_type,
-                property_phone, property_whatsapp, property_email
-            }
-        })
+        const changes = updateGeneral ? {
+            name, business_type, property_phone,
+            property_whatsapp, property_email
+        } : {};
+
+        if (allowed_domains !== undefined) {
+            changes.allowed_domains = parseDomains(allowed_domains);
+        }
+
+        const updateProperty = await propertyModel.updateOne(
+            { _id: id, user_id: data.id, is_del: false },
+            { $set: changes }
+        )
 
         if (updateProperty.matchedCount === 0) {
             throw new ApiError(404, "Property not found");
