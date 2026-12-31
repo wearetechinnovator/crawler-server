@@ -21,8 +21,12 @@ if (process.env.NODE_ENV === "dev") {
             return res.status(403).json({ err: "Origin not allowed" });
         }
 
+        if (origin === "https://echo.quantodesk.com/") {
+            return next();
+        }
+
         const domains = await allowedDomains();
-        if(!domains.includes(origin)){
+        if (!domains.includes(origin)) {
             return res.status(403).json({ err: "Origin not allowed" });
         }
 
