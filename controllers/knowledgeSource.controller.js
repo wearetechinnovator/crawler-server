@@ -60,16 +60,16 @@ class KnowledgeSourceController {
 
             secure_key = crypto.randomBytes(24).toString("hex");
 
-            
+
             // Save origin in property allowed_origins;
             try {
                 await propertyModel.updateOne(
                     { _id: propertyId },
                     { $addToSet: { allowed_origins: sourceName } }
                 );
-            }catch(err){
+            } catch (err) {
                 console.log("During Knowledge source create origin not set in property");
-            }   
+            }
         }
 
         const insert = await knowledgeSourceModel.create({

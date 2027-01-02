@@ -1,5 +1,6 @@
 const webhookModel = require("../models/webhook.model");
 const webhookLogModel = require("../models/webhookLog.model");
+const leadInboxModel = require("../models/leadInbox.model");
 const ownedProperty = require("../utils/ownedProperty");
 const propertyModel = require("../models/property.model");
 const ApiError = require("../utils/ApiError");
@@ -32,34 +33,50 @@ function webhookSettings(body) {
     const {
         webhook_name, description, status, webhook_url, http_method, payload_format,
         authentication_type, secret_token, signature_header_name, payload, header = [],
-        form_flow, is_mapped = false, user_raw_payload, mapped_json
+        form_flow, user_raw_payload, mapped_json, data_destination = "extranal"
     } = body;
 
-    if (!nonBlank(webhook_name) || !nonBlank(webhook_url) || !nonBlank(description)) {
-        throw new ApiError(400, "Webhook name, description and URL are required.");
-    }
-    try {
-        parseWebhookUrl(webhook_url);
-    } catch {
-        throw new ApiError(400, "Enter a valid HTTPS webhook URL without credentials or a custom port.");
+    // Older webhooks omit the destination. The editor uses "extranal" for external delivery.
+    const isInbox = data_destination === "inbox";
+    const is_mapped = !isInbox && (body.is_mapped ?? false);
+
+    if (!nonBlank(webhook_name) || !nonBlank(description)) {
+        throw new ApiError(400, "Webhook name, description are required.");
     }
 
-    if (authentication_type === "signature") validateHeader(signature_header_name, secret_token);
-    if (authentication_type === "bearer_token") {
-        validateHeader("Authorization", nonBlank(secret_token) && secret_token.trim().replace(/^Bearer(?:\s+|$)/i, ""));
-    }
-    if (!Array.isArray(header)) throw new ApiError(400, "Invalid webhook headers.");
-    const names = new Set();
-    for (const h of header) {
-        validateHeader(h?.header_name, h?.header_value);
-        const name = h.header_name.toLowerCase();
-        if (names.has(name)) throw new ApiError(400, "Header names must be unique.");
-        names.add(name);
+    if (!isInbox) {
+        if (!nonBlank(webhook_url)) {
+            throw new ApiError(400, "Webhook URL is required.");
+        }
+
+        try {
+            parseWebhookUrl(webhook_url);
+        } catch {
+            throw new ApiError(400, "Enter a valid HTTPS webhook URL without credentials or a custom port.");
+        }
+
+        if (authentication_type === "signature") validateHeader(signature_header_name, secret_token);
+
+        if (authentication_type === "bearer_token") {
+            validateHeader("Authorization", nonBlank(secret_token) && secret_token.trim().replace(/^Bearer(?:\s+|$)/i, ""));
+        }
+
+        if (!Array.isArray(header)) throw new ApiError(400, "Invalid webhook headers.");
+
+        const names = new Set();
+
+        for (const h of header) {
+            validateHeader(h?.header_name, h?.header_value);
+            const name = h.header_name.toLowerCase();
+            if (names.has(name)) throw new ApiError(400, "Header names must be unique.");
+            names.add(name);
+        }
     }
 
     if (!Array.isArray(payload) || !payload.length) {
         throw new ApiError(400, "At least one payload field is required.");
     }
+
     const fields = new Set();
     for (const field of payload) {
         if (!nonBlank(field?.field_name) || !nonBlank(field.field_label) || !nonBlank(field.placeholder)) {
@@ -71,20 +88,25 @@ function webhookSettings(body) {
         if (["select", "radio", "checkbox", "multi-select"].includes(field.type) && !choices(field).length) {
             throw new ApiError(400, "At least one option is required.");
         }
+
         if (field.type === "time" && field.min_time && field.max_time && field.min_time > field.max_time) {
             throw new ApiError(400, "Minimum time cannot exceed maximum time.");
         }
+
         if (["date", "date-time"].includes(field.type) && field.min_date && field.max_date &&
             new Date(field.min_date) > new Date(field.max_date)) {
             throw new ApiError(400, "Minimum date cannot exceed maximum date.");
         }
+
         if (["text", "number"].includes(field.type)) {
             const min = Number(field.min_len || 0);
             const max = Number(field.max_len || Number.MAX_SAFE_INTEGER);
+
             if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || max < 1 || min > max) {
                 throw new ApiError(400, "Invalid minimum or maximum length.");
             }
         }
+
         if (field.type === "file" && field.file_size && !(Number(field.file_size) > 0)) {
             throw new ApiError(400, "Enter a valid file size.");
         }
@@ -92,15 +114,33 @@ function webhookSettings(body) {
 
     if (is_mapped) {
         if (payload_format === "form_data") throw new ApiError(400, "Mapping requires JSON.");
+
         buildMappedPayload(body, {}, fields);
     }
+
     return {
-        webhook_name: webhook_name.trim(), description, status, webhook_url: webhook_url.trim(),
+        webhook_name: webhook_name.trim(), description, status, webhook_url: nonBlank(webhook_url) ? webhook_url.trim() : "",
         http_method, payload_format, authentication_type, secret_token, signature_header_name,
         payload, header, form_flow, is_mapped,
         user_raw_payload: is_mapped ? user_raw_payload : "",
-        mapped_json: is_mapped ? mapped_json : ""
+        mapped_json: is_mapped ? mapped_json : "", data_destination
     };
+}
+
+function serializeLead(payload, result) {
+    const lead = Object.create(null);
+    for (const { field_name: name, type } of payload) {
+        if (!Object.hasOwn(result, name)) continue;
+        lead[name] = result[name];
+        if (type === "file" && result[name]) {
+            for (const suffix of ["_name", "_mimetype", "_ext"]) {
+                const key = name + suffix;
+                if (typeof result[key] === "string") lead[key] = result[key];
+            }
+        }
+    }
+
+    return JSON.stringify(lead);
 }
 
 function localDateTime(date) {
@@ -117,6 +157,7 @@ function mappingValue(field, result, names) {
     if (field.map_with === "other") return field.default_value;
 
     const now = new Date();
+
     switch (field.default_value) {
         case "time": return now.toTimeString().split(" ")[0];
         case "iso": return now.toISOString();
@@ -153,8 +194,11 @@ function buildMappedPayload(hook, result, names) {
             }
         }
     }
+
     visit(root);
+
     if (index !== mapping.length) throw new ApiError(400, "Invalid JSON mapping.");
+
     return root;
 }
 
@@ -219,15 +263,21 @@ class WebHookController {
         const filterData = { property_id: await ownedProperty.scope(data.id, propertyId), is_del: false };
 
         const webhooks = await webhookModel.find(filterData)
-            .select("property_id webhook_name webhook_url status")
+            .select("property_id webhook_name webhook_url status data_destination")
             .sort({ _id: -1 }).lean();
 
         // The admin dashboard plots all deliveries, while recent activity is paginated.
         if (!propertyId && webhooks.length) {
             const totals = await webhookLogModel.aggregate([
-                { $match: { property_id: filterData.property_id, webhook_id: { $in: webhooks.map(h => h._id) } } },
+                {
+                    $match: {
+                        property_id: filterData.property_id,
+                        webhook_id: { $in: webhooks.map(h => h._id) }
+                    }
+                },
                 { $group: { _id: "$webhook_id", count: { $sum: 1 } } }
             ]);
+
             const counts = new Map(totals.map(row => [String(row._id), row.count]));
             for (const hook of webhooks) hook.deliveryCount = counts.get(String(hook._id)) ?? 0;
         }
@@ -384,8 +434,6 @@ class WebHookController {
                 return res.status(404).json({ err: "Webhook is unavailable" });
             }
 
-            let headers = {};
-            let body;
             const payload = hook.payload || [];
 
             // #region ----Hook validation----
@@ -578,6 +626,22 @@ class WebHookController {
             }
 
 
+            if (hook.data_destination === "inbox") {
+                try {
+                    await leadInboxModel.create({
+                        property_id: property._id,
+                        webhook_id: hook._id,
+                        lead_data: serializeLead(payload, result)
+                    });
+                } catch {
+                    return res.status(500).json({ err: "Could not save the form submission." });
+                }
+
+                return res.status(200).json({ msg: "Webhook submitted successfully" });
+            }
+
+            let headers = {};
+            let body;
             if (hook.payload_format === "json") {
                 headers["Content-Type"] = "application/json";
                 body = {};
@@ -626,7 +690,6 @@ class WebHookController {
                     } else {
                         body.append(field.field_name, value ?? "");
                     }
-
                 }
             }
 
@@ -787,6 +850,27 @@ class WebHookController {
         });
     }
 
+    static async getLeadInbox(req, res) {
+        const { property_id, webhook_id } = req.body;
+        const data = req.data;
+
+        if (!property_id || !webhook_id) {
+            throw new ApiError(400, "Required fields are empty!")
+        }
+
+        await ownedProperty(property_id, data.id);
+
+        // Get leads;
+        const leads = await leadInboxModel.find({
+            property_id, webhook_id
+        }).populate('webhook_id').limit(2);
+        const totalLeads = await leadInboxModel.countDocuments({ property_id, webhook_id })
+
+        return res.status(200).json({
+            data: leads,
+            total_leads: totalLeads
+        });
+    }
 }
 
 

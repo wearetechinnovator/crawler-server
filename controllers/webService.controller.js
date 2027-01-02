@@ -406,7 +406,7 @@ class WebServiceController {
         if (typeof apiKey !== "string" || !apiKey.trim()) throw new ApiError(400, "Invalid API key");
 
         const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
-        let groqKey = process.env.GROQ_API_KEY
+        let groqKey = process.env.GROQ_API_KEY;
 
         if (typeof query !== "string" || !query.trim()) {
             throw new ApiError(400, "Query is required");
@@ -464,29 +464,25 @@ class WebServiceController {
 
             const systemPrompt = await generatePrompt(propertyId);
 
-            const response = await llm.invoke({
-                messages: [
-                    {
-                        role: "system",
-                        content: ` ${systemPrompt}
+            const response = await llm.invoke([
+                {
+                    role: "system",
+                    content: ` ${systemPrompt}
 
                             Previous Chat History:
                             ${JSON.stringify(history)}
 
                             Context:
                             ${context}`
-                    },
-                    {
-                        role: "user",
-                        content: query
-                    }
-                ]
-            });
-
-            const finalMessage = response.messages[response.messages.length - 1];
+                },
+                {
+                    role: "user",
+                    content: query
+                }
+            ]);
 
             const { botReply } = await saveExchange(getIO(), {
-                propertyId, chatId, query, botReply: finalMessage.content, ip,
+                propertyId, chatId, query, botReply: response.content, ip,
             });
 
             return res.status(200).json({

@@ -13,6 +13,7 @@ const webhookSchema = new mongoose.Schema({
         type: String,
         default: 'true'
     },
+    data_destination: String,
     webhook_url: String,
     http_method: {
         type: String,

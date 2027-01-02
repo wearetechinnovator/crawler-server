@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const propertyModel = require("../models/property.model");
 const webhookModel = require("../models/webhook.model");
+const leadInboxModel = require("../models/leadInbox.model");
 const WebHookController = require("./webhook.controller");
 
 test("public webhook submission resolves the stored hook in the API-key property", async () => {
@@ -97,6 +98,82 @@ const hookId = "64b000000000000000000003";
 const response = () => ({
     status(code) { this.code = code; return this; },
     json(body) { this.body = body; }
+});
+
+test("inbox forms can be created and edited without an external endpoint or mapping", async t => {
+    t.mock.method(propertyModel, "exists", async () => ({ _id: propertyId }));
+    t.mock.method(webhookModel, "findOne", async () => ({ property_id: propertyId }));
+    t.mock.method(webhookModel, "exists", async () => false);
+    const create = t.mock.method(webhookModel, "create", async data => data);
+    const update = t.mock.method(webhookModel, "updateOne", async () => ({ matchedCount: 1 }));
+    const req = {
+        data: { id: userId },
+        body: {
+            id: hookId, propertyId, webhook_name: "Contact", description: "Contact form",
+            data_destination: "inbox", is_mapped: true, authentication_type: "signature",
+            payload: [{ field_name: "name", field_label: "Name", placeholder: "Your name" }]
+        }
+    };
+    await WebHookController.addHook(req, response());
+    await WebHookController.updateHook(req, response());
+    for (const settings of [create.mock.calls[0].arguments[0], update.mock.calls[0].arguments[1].$set]) {
+        assert.equal(settings.data_destination, "inbox");
+        assert.equal(settings.webhook_url, "");
+        assert.equal(settings.is_mapped, false);
+    }
+});
+
+test("inbox submissions validate fields, preserve file metadata and never attempt external delivery", async t => {
+    const hook = {
+        _id: hookId, data_destination: "inbox", webhook_url: "https://8.8.8.8/test",
+        http_method: "post", payload_format: "json",
+        payload: [
+            { field_name: "name", field_label: "Name", type: "text", is_required: "yes" },
+            { field_name: "days", type: "checkbox", set_of_value: ["Mon\nTue"] },
+            { field_name: "photo", type: "file", file_type: "png" }
+        ]
+    };
+    t.mock.method(propertyModel, "findOne", () => ({ select: async () => ({ _id: propertyId }) }));
+    t.mock.method(webhookModel, "findOne", () => ({ lean: async () => hook }));
+    const save = t.mock.method(leadInboxModel, "create", async () => ({}));
+    const request = t.mock.method(require("axios"), "request", async () => ({ status: 200 }));
+    const submit = async result => {
+        const res = response();
+        await WebHookController.callWebhook({
+            body: { apiKey: "test", hookId, data_destination: "extranal", property_id: userId, result }
+        }, res);
+        return res;
+    };
+    assert.equal((await submit({})).code, 422);
+    assert.equal((await submit({ name: "Visitor", days: ["Wed"] })).code, 422);
+    assert.equal(save.mock.callCount(), 0);
+    const fields = {
+        name: "Visitor", days: ["Mon", "Tue"],
+        photo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        photo_name: "test.png", photo_mimetype: "image/png", photo_ext: "png"
+    };
+    const res = await submit({ ...fields, unconfigured: "ignore" });
+    assert.equal(res.code, 200);
+    assert.ok(res.body.msg);
+    assert.equal(save.mock.callCount(), 1);
+    assert.deepEqual(save.mock.calls[0].arguments[0], {
+        property_id: propertyId, webhook_id: hookId, lead_data: JSON.stringify(fields)
+    });
+
+    save.mock.mockImplementation(async () => { throw new Error("Database unavailable"); });
+    const failure = await submit({ name: "Visitor" });
+    assert.equal(failure.code, 500);
+    assert.ok(failure.body.err);
+    assert.equal(request.mock.callCount(), 0);
+
+    hook.data_destination = "extranal";
+    const external = response();
+    await WebHookController.callWebhook({
+        body: { apiKey: "test", hookId, data_destination: "inbox", result: { name: "Visitor" } }
+    }, external);
+    assert.equal(external.code, 200);
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal(save.mock.callCount(), 2);
 });
 
 test("add and edit reject broken payload, header, URL and mapping settings", async t => {

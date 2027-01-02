@@ -45,5 +45,9 @@ router
     .route("/export-webhook-payload")
     .post(authMiddleware, WebhhookController.exportWebhookPayload);
 
+router
+    .route("/get-leads")
+    .post(authMiddleware, WebhhookController.getLeadInbox);
+
 
 module.exports = router;
